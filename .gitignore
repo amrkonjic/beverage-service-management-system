@@ -1,0 +1,32 @@
+# Build output
+**/bin/
+**/obj/
+
+# Visual Studio and VS Code
+.vs/
+.vscode/
+*.user
+*.suo
+
+# Test results and coverage
+TestResults/
+coverage/
+
+# Local .NET files
+*.sln.iml
+
+# Frontend dependencies and build output
+node_modules/
+dist/
+build/
+.parcel-cache/
+.vite/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Operating system files
+.DS_Store
+Thumbs.db
