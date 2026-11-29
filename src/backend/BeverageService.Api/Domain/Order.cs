@@ -1,0 +1,129 @@
+namespace BeverageService.Api.Domain;
+
+public class Order
+{
+    private Order(Guid tableSessionId, string idempotencyKey)
+    {
+        Id = Guid.NewGuid();
+        TableSessionId = tableSessionId;
+        Status = OrderStatus.New;
+        InterventionStatus = InterventionStatus.NotRequired;
+        IdempotencyKey = idempotencyKey;
+        CreatedAt = DateTimeOffset.UtcNow;
+    }
+
+    public Guid Id { get; private set; }
+
+    public Guid TableSessionId { get; private set; }
+
+    public OrderStatus Status { get; private set; }
+
+    public DeliveryOutcome? DeliveryOutcome { get; private set; }
+
+    public InterventionStatus InterventionStatus { get; private set; }
+
+    public string IdempotencyKey { get; private set; }
+
+    public DateTimeOffset CreatedAt { get; private set; }
+
+    public Guid? ClaimedByWaiterId { get; private set; }
+
+    public DateTimeOffset? ClaimedAt { get; private set; }
+
+    public DateTimeOffset? DeliveredAt { get; private set; }
+
+    public Guid? InterventionResolvedByManagerId { get; private set; }
+
+    public DateTimeOffset? InterventionResolvedAt { get; private set; }
+
+    public string? InterventionResolutionNote { get; private set; }
+
+    public static Order Create(Guid tableSessionId, string idempotencyKey)
+    {
+        var order = new Order(tableSessionId, idempotencyKey);
+
+        if (!OrderStateRules.IsValidState(
+            order.Status,
+            order.DeliveryOutcome,
+            order.InterventionStatus))
+        {
+            throw new InvalidOperationException("The initial order state is invalid.");
+        }
+
+        return order;
+    }
+
+    public void Claim(Guid waiterId)
+    {
+        if (!OrderStateRules.CanClaim(Status))
+        {
+            throw new InvalidOperationException("Only a new order can be claimed.");
+        }
+
+        if (!OrderStateRules.IsValidState(
+            OrderStatus.InProgress,
+            DeliveryOutcome,
+            InterventionStatus))
+        {
+            throw new InvalidOperationException("Claiming the order would create an invalid state.");
+        }
+
+        ClaimedByWaiterId = waiterId;
+        ClaimedAt = DateTimeOffset.UtcNow;
+        Status = OrderStatus.InProgress;
+    }
+
+    public void MarkDelivered(DeliveryOutcome outcome)
+    {
+        if (!OrderStateRules.CanDeliver(Status))
+        {
+            throw new InvalidOperationException("Only an in-progress order can be delivered.");
+        }
+
+        var nextInterventionStatus = outcome switch
+        {
+            Domain.DeliveryOutcome.WithoutIssue => Domain.InterventionStatus.NotRequired,
+            Domain.DeliveryOutcome.WithIssue => Domain.InterventionStatus.Pending,
+            _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unsupported delivery outcome.")
+        };
+
+        if (!OrderStateRules.IsValidState(
+            OrderStatus.Delivered,
+            outcome,
+            nextInterventionStatus))
+        {
+            throw new InvalidOperationException("Delivering the order would create an invalid state.");
+        }
+
+        DeliveryOutcome = outcome;
+        InterventionStatus = nextInterventionStatus;
+        DeliveredAt = DateTimeOffset.UtcNow;
+        Status = OrderStatus.Delivered;
+    }
+
+    public void ResolveIntervention(Guid managerId, string note)
+    {
+        if (string.IsNullOrWhiteSpace(note))
+        {
+            throw new ArgumentException("An intervention resolution note is required.", nameof(note));
+        }
+
+        if (!OrderStateRules.CanResolveIntervention(Status, DeliveryOutcome, InterventionStatus))
+        {
+            throw new InvalidOperationException("Only a pending intervention can be resolved.");
+        }
+
+        if (!OrderStateRules.IsValidState(
+            OrderStatus.Delivered,
+            DeliveryOutcome,
+            Domain.InterventionStatus.Resolved))
+        {
+            throw new InvalidOperationException("Resolving the intervention would create an invalid state.");
+        }
+
+        InterventionStatus = Domain.InterventionStatus.Resolved;
+        InterventionResolvedByManagerId = managerId;
+        InterventionResolvedAt = DateTimeOffset.UtcNow;
+        InterventionResolutionNote = note.Trim();
+    }
+}
