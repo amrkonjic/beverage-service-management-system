@@ -2,8 +2,11 @@
   <Folder Name="/src/" />
   <Folder Name="/src/backend/">
     <Project Path="src/backend/BeverageService.Api/BeverageService.Api.csproj" />
+    <Project Path="src/backend/BeverageService.Domain/BeverageService.Domain.csproj" />
+    <Project Path="src/backend/BeverageService.Infrastructure/BeverageService.Infrastructure.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/BeverageService.Api.Tests/BeverageService.Api.Tests.csproj" />
+    <Project Path="tests/BeverageService.Infrastructure.IntegrationTests/BeverageService.Infrastructure.IntegrationTests.csproj" />
   </Folder>
 </Solution>

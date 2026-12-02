@@ -1,4 +1,4 @@
-namespace BeverageService.Api.Domain;
+namespace BeverageService.Domain;
 
 public enum InterventionStatus
 {

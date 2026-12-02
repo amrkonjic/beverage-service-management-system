@@ -1,0 +1,202 @@
+using BeverageService.Domain;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using System.Xml.Linq;
+
+namespace BeverageService.Infrastructure.IntegrationTests;
+
+[Collection(PostgreSqlCollection.Name)]
+public sealed class PersistenceTests
+{
+    private readonly PostgreSqlFixture _fixture;
+
+    public PersistenceTests(PostgreSqlFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    [Fact]
+    public async Task EntitiesAndEnumValuesSurviveDatabaseRoundTrip()
+    {
+        var table = Table.Create(NextTableNumber());
+        var waiterId = Guid.NewGuid();
+        table.AssignTo(waiterId);
+        var session = TableSession.Open(table.Id, DateTimeOffset.UtcNow);
+        var order = Order.Create(session.Id, Guid.NewGuid().ToString("D"));
+        order.Claim(waiterId);
+        order.MarkDelivered(DeliveryOutcome.WithoutIssue);
+        var employeeId = Guid.NewGuid();
+        var closedAt = DateTimeOffset.UtcNow;
+        session.Close(employeeId, closedAt, [order]);
+
+        await using (var dbContext = _fixture.CreateDbContext())
+        {
+            dbContext.AddRange(table, session, order);
+            await dbContext.SaveChangesAsync();
+        }
+
+        await using var readContext = _fixture.CreateDbContext();
+        var savedTable = await readContext.Tables.SingleAsync(item => item.Id == table.Id);
+        var savedSession = await readContext.TableSessions
+            .SingleAsync(item => item.Id == session.Id);
+        var savedOrder = await readContext.Orders.SingleAsync(item => item.Id == order.Id);
+
+        Assert.Equal(table.Number, savedTable.Number);
+        Assert.Equal(waiterId, savedTable.AssignedWaiterId);
+        Assert.Equal(TableSessionStatus.Closed, savedSession.Status);
+        Assert.Equal(table.Id, savedSession.TableId);
+        Assert.Equal(employeeId, savedSession.ClosedByEmployeeId);
+        Assert.Equal(OrderStatus.Delivered, savedOrder.Status);
+        Assert.Equal(DeliveryOutcome.WithoutIssue, savedOrder.DeliveryOutcome);
+        Assert.Equal(InterventionStatus.NotRequired, savedOrder.InterventionStatus);
+        Assert.Equal(session.Id, savedOrder.TableSessionId);
+
+        var storedOrderStatus = await readContext.Database
+            .SqlQueryRaw<string>(
+                "SELECT \"Status\" AS \"Value\" FROM \"Orders\" WHERE \"Id\" = {0}",
+                order.Id)
+            .SingleAsync();
+        var storedSessionStatus = await readContext.Database
+            .SqlQueryRaw<string>(
+                "SELECT \"Status\" AS \"Value\" FROM \"TableSessions\" WHERE \"Id\" = {0}",
+                session.Id)
+            .SingleAsync();
+
+        Assert.Equal("Delivered", storedOrderStatus);
+        Assert.Equal("Closed", storedSessionStatus);
+    }
+
+    [Fact]
+    public async Task OnlyOneActiveSessionPerTableIsAllowedAndCanBeReopenedAfterClose()
+    {
+        var table = Table.Create(NextTableNumber());
+        var firstSession = TableSession.Open(table.Id, DateTimeOffset.UtcNow);
+
+        await using (var dbContext = _fixture.CreateDbContext())
+        {
+            dbContext.AddRange(table, firstSession);
+            await dbContext.SaveChangesAsync();
+        }
+
+        var conflictingSession = TableSession.Open(table.Id, DateTimeOffset.UtcNow);
+        await using (var dbContext = _fixture.CreateDbContext())
+        {
+            dbContext.TableSessions.Add(conflictingSession);
+            var exception = await Assert.ThrowsAsync<DbUpdateException>(
+                () => dbContext.SaveChangesAsync());
+
+            AssertUniqueViolation(exception, "UX_TableSessions_Active_TableId");
+        }
+
+        await using (var dbContext = _fixture.CreateDbContext())
+        {
+            var sessionToClose = await dbContext.TableSessions
+                .SingleAsync(item => item.Id == firstSession.Id);
+            sessionToClose.Close(Guid.NewGuid(), DateTimeOffset.UtcNow, []);
+            await dbContext.SaveChangesAsync();
+        }
+
+        var reopenedSession = TableSession.Open(table.Id, DateTimeOffset.UtcNow);
+        await using (var dbContext = _fixture.CreateDbContext())
+        {
+            dbContext.TableSessions.Add(reopenedSession);
+            await dbContext.SaveChangesAsync();
+        }
+
+        await using var verificationContext = _fixture.CreateDbContext();
+        Assert.Equal(
+            TableSessionStatus.Active,
+            (await verificationContext.TableSessions
+                .SingleAsync(item => item.Id == reopenedSession.Id)).Status);
+    }
+
+    [Fact]
+    public async Task SecondContextCannotSaveAStaleOrder()
+    {
+        var session = await CreateActiveSessionAsync();
+        var order = Order.Create(session.Id, Guid.NewGuid().ToString("D"));
+        await using (var dbContext = _fixture.CreateDbContext())
+        {
+            dbContext.Orders.Add(order);
+            await dbContext.SaveChangesAsync();
+        }
+
+        await using var firstContext = _fixture.CreateDbContext();
+        await using var secondContext = _fixture.CreateDbContext();
+        var firstCopy = await firstContext.Orders.SingleAsync(item => item.Id == order.Id);
+        var secondCopy = await secondContext.Orders.SingleAsync(item => item.Id == order.Id);
+
+        firstCopy.Claim(Guid.NewGuid());
+        secondCopy.Claim(Guid.NewGuid());
+        await firstContext.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(
+            () => secondContext.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task DuplicateIdempotencyKeyIsRejectedByUniqueIndex()
+    {
+        var session = await CreateActiveSessionAsync();
+        var idempotencyKey = Guid.NewGuid().ToString("D");
+        var firstOrder = Order.Create(session.Id, idempotencyKey);
+        var duplicateOrder = Order.Create(session.Id, idempotencyKey);
+
+        await using var dbContext = _fixture.CreateDbContext();
+        dbContext.Orders.AddRange(firstOrder, duplicateOrder);
+        var exception = await Assert.ThrowsAsync<DbUpdateException>(
+            () => dbContext.SaveChangesAsync());
+
+        AssertUniqueViolation(exception, "UX_Orders_IdempotencyKey");
+    }
+
+    [Fact]
+    public void DomainAssemblyDoesNotReferenceEntityFrameworkCoreOrNpgsql()
+    {
+        var referencedAssemblies = typeof(Order).Assembly.GetReferencedAssemblies();
+        var domainProjectFile = Path.Combine(AppContext.BaseDirectory, "BeverageService.Domain.csproj");
+        var domainProject = XDocument.Load(domainProjectFile);
+        var packageReferences = domainProject
+            .Descendants("PackageReference")
+            .Select(reference => (string?)reference.Attribute("Include"))
+            .Where(include => include is not null);
+
+        Assert.DoesNotContain(
+            packageReferences,
+            include => include!.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            packageReferences,
+            include => string.Equals(include, "Npgsql", StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            referencedAssemblies,
+            reference => reference.Name?.StartsWith(
+                "Microsoft.EntityFrameworkCore",
+                StringComparison.Ordinal) == true);
+        Assert.DoesNotContain(
+            referencedAssemblies,
+            reference => string.Equals(reference.Name, "Npgsql", StringComparison.Ordinal));
+    }
+
+    private async Task<TableSession> CreateActiveSessionAsync()
+    {
+        var table = Table.Create(NextTableNumber());
+        var session = TableSession.Open(table.Id, DateTimeOffset.UtcNow);
+
+        await using var dbContext = _fixture.CreateDbContext();
+        dbContext.AddRange(table, session);
+        await dbContext.SaveChangesAsync();
+        return session;
+    }
+
+    private static int NextTableNumber()
+    {
+        return Random.Shared.Next(1, int.MaxValue);
+    }
+
+    private static void AssertUniqueViolation(DbUpdateException exception, string constraintName)
+    {
+        var postgresException = Assert.IsType<PostgresException>(exception.InnerException);
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, postgresException.SqlState);
+        Assert.Equal(constraintName, postgresException.ConstraintName);
+    }
+}

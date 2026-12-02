@@ -1,4 +1,4 @@
-using BeverageService.Api.Domain;
+using BeverageService.Domain;
 
 namespace BeverageService.Api.Tests;
 
