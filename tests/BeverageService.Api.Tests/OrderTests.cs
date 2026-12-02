@@ -92,6 +92,67 @@ public class OrderTests
     }
 
     [Fact]
+    public void InProgressOrderCanBeTransferredToAnotherWaiter()
+    {
+        var order = CreateClaimedOrder();
+        var previousWaiterId = order.ClaimedByWaiterId;
+        var claimedAt = order.ClaimedAt;
+        var nextWaiterId = Guid.NewGuid();
+
+        order.TransferTo(nextWaiterId);
+
+        Assert.Equal(nextWaiterId, order.ClaimedByWaiterId);
+        Assert.NotEqual(previousWaiterId, order.ClaimedByWaiterId);
+        Assert.Equal(claimedAt, order.ClaimedAt);
+        Assert.Equal(OrderStatus.InProgress, order.Status);
+    }
+
+    [Fact]
+    public void NewOrderCannotBeTransferredBeforeItIsClaimed()
+    {
+        var order = CreateOrder();
+
+        Assert.Throws<InvalidOperationException>(() => order.TransferTo(Guid.NewGuid()));
+        Assert.Null(order.ClaimedByWaiterId);
+        Assert.Null(order.ClaimedAt);
+    }
+
+    [Fact]
+    public void DeliveredOrderCannotBeTransferred()
+    {
+        var order = CreateClaimedOrder();
+        order.MarkDelivered(DeliveryOutcome.WithoutIssue);
+        var claimedBy = order.ClaimedByWaiterId;
+
+        Assert.Throws<InvalidOperationException>(() => order.TransferTo(Guid.NewGuid()));
+        Assert.Equal(claimedBy, order.ClaimedByWaiterId);
+    }
+
+    [Fact]
+    public void TransferRejectsAnEmptyWaiterId()
+    {
+        var order = CreateClaimedOrder();
+        var claimedBy = order.ClaimedByWaiterId;
+        var claimedAt = order.ClaimedAt;
+
+        Assert.Throws<ArgumentException>(() => order.TransferTo(Guid.Empty));
+        Assert.Equal(claimedBy, order.ClaimedByWaiterId);
+        Assert.Equal(claimedAt, order.ClaimedAt);
+    }
+
+    [Fact]
+    public void TransferRejectsTheWaiterAlreadyResponsibleForTheOrder()
+    {
+        var order = CreateClaimedOrder();
+        var claimedBy = order.ClaimedByWaiterId;
+        var claimedAt = order.ClaimedAt;
+
+        Assert.Throws<InvalidOperationException>(() => order.TransferTo(claimedBy!.Value));
+        Assert.Equal(claimedBy, order.ClaimedByWaiterId);
+        Assert.Equal(claimedAt, order.ClaimedAt);
+    }
+
+    [Fact]
     public void CannotClaimADeliveredOrder()
     {
         var order = CreateClaimedOrder();

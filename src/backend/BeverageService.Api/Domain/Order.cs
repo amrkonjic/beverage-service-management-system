@@ -73,6 +73,28 @@ public class Order
         Status = OrderStatus.InProgress;
     }
 
+    public void TransferTo(Guid waiterId)
+    {
+        if (waiterId == Guid.Empty)
+        {
+            throw new ArgumentException("A waiter ID is required.", nameof(waiterId));
+        }
+
+        if (ClaimedByWaiterId is null || !OrderStateRules.CanDeliver(Status))
+        {
+            throw new InvalidOperationException(
+                "Only a claimed, undelivered order can be transferred.");
+        }
+
+        if (ClaimedByWaiterId == waiterId)
+        {
+            throw new InvalidOperationException(
+                "The order is already assigned to this waiter.");
+        }
+
+        ClaimedByWaiterId = waiterId;
+    }
+
     public void MarkDelivered(DeliveryOutcome outcome)
     {
         if (!OrderStateRules.CanDeliver(Status))
