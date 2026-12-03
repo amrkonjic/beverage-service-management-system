@@ -20,6 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\backend\BeverageService.Api\BeverageService.Api.csproj" />
     <ProjectReference Include="..\..\src\backend\BeverageService.Domain\BeverageService.Domain.csproj" />
     <ProjectReference Include="..\..\src\backend\BeverageService.Infrastructure\BeverageService.Infrastructure.csproj" />
   </ItemGroup>

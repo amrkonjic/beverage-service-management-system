@@ -13,7 +13,10 @@ public sealed class TableConfiguration : IEntityTypeConfiguration<Table>
         builder.Property(table => table.Id).ValueGeneratedNever();
         builder.HasIndex(table => table.Number)
             .IsUnique()
-            .HasDatabaseName("UX_Tables_Number");
+            .HasDatabaseName(DatabaseIndexNames.TableNumber);
+        builder.HasIndex(table => table.PublicCode)
+            .IsUnique()
+            .HasDatabaseName(DatabaseIndexNames.TablePublicCode);
         builder.Property<uint>("xmin").IsRowVersion();
     }
 }

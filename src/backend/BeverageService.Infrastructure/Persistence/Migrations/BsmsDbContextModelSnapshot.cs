@@ -22,6 +22,26 @@ namespace BeverageService.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("BeverageService.Domain.Drink", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsAvailable")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Drinks", (string)null);
+                });
+
             modelBuilder.Entity("BeverageService.Domain.Order", b =>
                 {
                     b.Property<Guid>("Id")
@@ -78,7 +98,8 @@ namespace BeverageService.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_Orders_IdempotencyKey");
 
-                    b.HasIndex("TableSessionId");
+                    b.HasIndex("TableSessionId")
+                        .HasDatabaseName("IX_Orders_TableSessionId");
 
                     b.ToTable("Orders", (string)null);
                 });
@@ -110,6 +131,9 @@ namespace BeverageService.Infrastructure.Persistence.Migrations
                     b.Property<int>("Number")
                         .HasColumnType("integer");
 
+                    b.Property<Guid>("PublicCode")
+                        .HasColumnType("uuid");
+
                     b.Property<uint>("xmin")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAddOrUpdate()
@@ -121,6 +145,10 @@ namespace BeverageService.Infrastructure.Persistence.Migrations
                     b.HasIndex("Number")
                         .IsUnique()
                         .HasDatabaseName("UX_Tables_Number");
+
+                    b.HasIndex("PublicCode")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Tables_PublicCode");
 
                     b.ToTable("Tables", (string)null);
                 });
@@ -169,6 +197,40 @@ namespace BeverageService.Infrastructure.Persistence.Migrations
                         .HasForeignKey("TableSessionId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.OwnsMany("BeverageService.Domain.OrderItem", "Items", b1 =>
+                        {
+                            b1.Property<Guid>("OrderId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<int>("Id")
+                                .ValueGeneratedOnAdd()
+                                .HasColumnType("integer");
+
+                            NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b1.Property<int>("Id"));
+
+                            b1.Property<Guid>("DrinkId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<string>("DrinkName")
+                                .IsRequired()
+                                .HasColumnType("text");
+
+                            b1.Property<int>("Quantity")
+                                .HasColumnType("integer");
+
+                            b1.Property<decimal>("UnitPrice")
+                                .HasColumnType("numeric(10,2)");
+
+                            b1.HasKey("OrderId", "Id");
+
+                            b1.ToTable("OrderItems", (string)null);
+
+                            b1.WithOwner()
+                                .HasForeignKey("OrderId");
+                        });
+
+                    b.Navigation("Items");
                 });
 
             modelBuilder.Entity("BeverageService.Domain.TableSession", b =>

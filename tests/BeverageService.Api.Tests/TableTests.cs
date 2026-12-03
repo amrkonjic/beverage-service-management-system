@@ -12,6 +12,7 @@ public class TableTests
         var table = Table.Create(number);
 
         Assert.NotEqual(Guid.Empty, table.Id);
+        Assert.NotEqual(Guid.Empty, table.PublicCode);
         Assert.Equal(number, table.Number);
         Assert.Null(table.AssignedWaiterId);
     }

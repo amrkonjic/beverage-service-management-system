@@ -12,6 +12,8 @@ public sealed class BsmsDbContext : DbContext
 
     public DbSet<Order> Orders => Set<Order>();
 
+    public DbSet<Drink> Drinks => Set<Drink>();
+
     public DbSet<TableSession> TableSessions => Set<TableSession>();
 
     public DbSet<Table> Tables => Set<Table>();

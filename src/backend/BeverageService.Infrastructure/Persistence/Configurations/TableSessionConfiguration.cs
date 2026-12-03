@@ -15,7 +15,7 @@ public sealed class TableSessionConfiguration : IEntityTypeConfiguration<TableSe
         builder.HasIndex(session => session.TableId)
             .IsUnique()
             .HasFilter("\"Status\" = 'Active'")
-            .HasDatabaseName("UX_TableSessions_Active_TableId");
+            .HasDatabaseName(DatabaseIndexNames.ActiveTableSessionTableId);
         builder.HasOne<Table>()
             .WithMany()
             .HasForeignKey(session => session.TableId)

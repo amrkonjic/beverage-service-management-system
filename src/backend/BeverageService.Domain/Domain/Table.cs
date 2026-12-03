@@ -5,10 +5,13 @@ public sealed class Table
     private Table(int number)
     {
         Id = Guid.NewGuid();
+        PublicCode = Guid.NewGuid();
         Number = number;
     }
 
     public Guid Id { get; private set; }
+
+    public Guid PublicCode { get; private set; }
 
     public int Number { get; private set; }
 

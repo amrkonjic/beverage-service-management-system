@@ -9,8 +9,9 @@ public class OrderTests
     {
         var tableSessionId = Guid.NewGuid();
         const string idempotencyKey = "request-key";
+        var item = CreateOrderItem();
 
-        var order = Order.Create(tableSessionId, idempotencyKey);
+        var order = Order.Create(tableSessionId, idempotencyKey, [item]);
 
         Assert.NotEqual(Guid.Empty, order.Id);
         Assert.Equal(tableSessionId, order.TableSessionId);
@@ -18,6 +19,7 @@ public class OrderTests
         Assert.Null(order.DeliveryOutcome);
         Assert.Equal(InterventionStatus.NotRequired, order.InterventionStatus);
         Assert.Equal(idempotencyKey, order.IdempotencyKey);
+        Assert.Same(item, Assert.Single(order.Items));
         Assert.NotEqual(default, order.CreatedAt);
         Assert.Null(order.ClaimedByWaiterId);
         Assert.Null(order.ClaimedAt);
@@ -41,6 +43,22 @@ public class OrderTests
         Assert.NotNull(order.DeliveredAt);
         Assert.Null(order.InterventionResolvedByManagerId);
         Assert.Null(order.InterventionResolutionNote);
+    }
+
+    [Fact]
+    public void CreateRequiresAtLeastOneOrderItem()
+    {
+        Assert.Throws<ArgumentException>(
+            () => Order.Create(Guid.NewGuid(), "request-key", []));
+    }
+
+    [Fact]
+    public void ItemsCannotBeChangedThroughTheReturnedCollection()
+    {
+        var order = CreateOrder();
+        var items = Assert.IsAssignableFrom<IList<OrderItem>>(order.Items);
+
+        Assert.Throws<NotSupportedException>(() => items.Clear());
     }
 
     [Fact]
@@ -228,7 +246,12 @@ public class OrderTests
 
     private static Order CreateOrder()
     {
-        return Order.Create(Guid.NewGuid(), "request-key");
+        return Order.Create(Guid.NewGuid(), "request-key", [CreateOrderItem()]);
+    }
+
+    private static OrderItem CreateOrderItem()
+    {
+        return OrderItem.Create(Guid.NewGuid(), "Water", 2m, 1);
     }
 
     private static Order CreateClaimedOrder()

@@ -67,7 +67,7 @@ public class TableSessionTests
     public void SessionCannotBeClosedWithAnOrderFromAnotherSession()
     {
         var session = CreateSession();
-        var order = Order.Create(Guid.NewGuid(), "request-key");
+        var order = Order.Create(Guid.NewGuid(), "request-key", [CreateOrderItem()]);
 
         var exception = Assert.Throws<InvalidOperationException>(
             () => session.Close(Guid.NewGuid(), DateTimeOffset.UtcNow, [order]));
@@ -104,9 +104,14 @@ public class TableSessionTests
 
     private static Order CreateDeliveredOrderWithIssue(Guid tableSessionId)
     {
-        var order = Order.Create(tableSessionId, "request-key");
+        var order = Order.Create(tableSessionId, "request-key", [CreateOrderItem()]);
         order.Claim(Guid.NewGuid());
         order.MarkDelivered(DeliveryOutcome.WithIssue);
         return order;
+    }
+
+    private static OrderItem CreateOrderItem()
+    {
+        return OrderItem.Create(Guid.NewGuid(), "Water", 2m, 1);
     }
 }

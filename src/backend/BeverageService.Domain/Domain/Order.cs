@@ -2,6 +2,8 @@ namespace BeverageService.Domain;
 
 public class Order
 {
+    private readonly List<OrderItem> _items = [];
+
     private Order(Guid tableSessionId, string idempotencyKey)
     {
         Id = Guid.NewGuid();
@@ -24,6 +26,8 @@ public class Order
 
     public string IdempotencyKey { get; private set; }
 
+    public IReadOnlyCollection<OrderItem> Items => _items.AsReadOnly();
+
     public DateTimeOffset CreatedAt { get; private set; }
 
     public Guid? ClaimedByWaiterId { get; private set; }
@@ -38,9 +42,25 @@ public class Order
 
     public string? InterventionResolutionNote { get; private set; }
 
-    public static Order Create(Guid tableSessionId, string idempotencyKey)
+    public static Order Create(
+        Guid tableSessionId,
+        string idempotencyKey,
+        IReadOnlyCollection<OrderItem> items)
     {
+        ArgumentNullException.ThrowIfNull(items);
+
+        if (items.Count == 0)
+        {
+            throw new ArgumentException("An order must contain at least one item.", nameof(items));
+        }
+
+        if (items.Any(item => item is null))
+        {
+            throw new ArgumentException("Order items cannot contain null values.", nameof(items));
+        }
+
         var order = new Order(tableSessionId, idempotencyKey);
+        order._items.AddRange(items);
 
         if (!OrderStateRules.IsValidState(
             order.Status,

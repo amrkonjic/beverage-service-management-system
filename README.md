@@ -1,62 +1,71 @@
 # Beverage Service Management System (BSMS)
 
 BSMS je web-aplikacija za upravljanje narudžbama pića u hotelskom buffet
-restoranu. Gosti skeniraju QR kod stola, pregledavaju meni i šalju narudžbe.
-Konobari obrađuju narudžbe, a voditelji nadziru situacije koje zahtijevaju
-dodatnu intervenciju.
+restoranu. Gosti skeniraju QR kod stola, pregledavaju digitalni meni i šalju
+narudžbe. Konobari obrađuju narudžbe, a voditelji nadziru situacije koje
+zahtijevaju dodatnu intervenciju.
 
-## Početni tehnološki stack
+## Tehnološki stack
 
 - C# i ASP.NET Core Web API na .NET 10
-- xUnit za testiranje
-- React i TypeScript (planirano)
-- Entity Framework Core i PostgreSQL (planirano)
-- SignalR (planirano)
+- Entity Framework Core i PostgreSQL
+- xUnit za jedinične i integracijske testove
+- React, TypeScript i SignalR planirani su za buduće iteracije
 
 ## Struktura projekta
 
-```text
-src/
-├── backend/
-│   └── BeverageService.Api/
-└── frontend/
-tests/
-└── BeverageService.Api.Tests/
-docs/
-BeverageService.slnx
-```
+- `BeverageService.Api` — HTTP API, gostujući servis i razvojni seed.
+- `BeverageService.Domain` — domenski entiteti i poslovna pravila, bez EF Core
+  ovisnosti.
+- `BeverageService.Infrastructure` — `BsmsDbContext`, PostgreSQL mapiranja i
+  migracije.
+- `BeverageService.Api.Tests` — jedinični testovi domene.
+- `BeverageService.Infrastructure.IntegrationTests` — testovi uz PostgreSQL
+  pokrenut kroz Testcontainers.
 
-`BeverageService.Api` je backend aplikacija. `BeverageService.Api.Tests`
-sadrži testove i referencira backend projekt. Frontend i dokumentacija
-trenutno su pripremljeni za sljedeće iteracije.
+## Pokretanje u razvoju
 
-## Lokalni razvoj
-
-Preduvjet je instaliran .NET SDK 10.
-
-### Obnova ovisnosti
+Preduvjeti su .NET SDK 10 i Docker Desktop s aktivnim Docker engineom. U
+PowerShellu iz korijena repozitorija:
 
 ```powershell
-dotnet restore BeverageService.slnx
-```
+Copy-Item .env.example .env
+notepad .env
+docker compose up -d
 
-### Build
+$dbPassword = (Get-Content .env | Where-Object { $_ -match '^POSTGRES_PASSWORD=' } | Select-Object -First 1) -replace '^POSTGRES_PASSWORD=', ''
+dotnet user-secrets set "ConnectionStrings:Bsms" "Host=localhost;Port=5432;Database=bsms;Username=bsms;Password=$dbPassword" --project src\backend\BeverageService.Api
 
-```powershell
-dotnet build BeverageService.slnx
-```
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$keyBytes = New-Object byte[] 32
+$rng.GetBytes($keyBytes)
+$jwtKey = [Convert]::ToBase64String($keyBytes)
+$rng.Dispose()
+dotnet user-secrets set "Authentication:JwtKey" $jwtKey --project src\backend\BeverageService.Api
 
-### Pokretanje testova
-
-```powershell
-dotnet test BeverageService.slnx
-```
-
-### Pokretanje API-ja
-
-```powershell
 dotnet run --project src\backend\BeverageService.Api
 ```
 
-U ovoj početnoj iteraciji nema poslovne logike, baze podataka, autentikacije,
-SignalR-a ni React aplikacije.
+Zamijeni oglednu lozinku u `.env` prije pokretanja baze. `dotnet user-secrets`
+čuva connection string i ključ lokalno izvan repozitorija; `appsettings.json`
+ostaje za nesenzitivne postavke. U Development okruženju API pri pokretanju
+primjenjuje migracije i ubacuje razvojne stolove i pića samo ako je baza prazna.
+U logu će se ispisati `PublicCode` za svaki stol.
+
+### Build i testovi
+
+```powershell
+dotnet restore BeverageService.slnx
+dotnet build BeverageService.slnx
+dotnet test BeverageService.slnx
+```
+
+Integracijski testovi pokreću vlastiti PostgreSQL kontejner, zato Docker mora
+biti dostupan i za `dotnet test`.
+
+Gostujući API:
+
+- `POST /api/guest/scan` — skenira QR identifikator stola i izdaje token.
+- `GET /api/guest/menu` — vraća dostupna pića; zahtijeva token.
+- `POST /api/guest/orders` — šalje narudžbu; zahtijeva token i
+  `Idempotency-Key` HTTP zaglavlje.

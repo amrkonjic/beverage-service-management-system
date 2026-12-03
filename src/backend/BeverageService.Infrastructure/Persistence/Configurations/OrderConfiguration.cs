@@ -14,9 +14,24 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
         builder.Property(order => order.Status).HasConversion<string>();
         builder.Property(order => order.DeliveryOutcome).HasConversion<string>();
         builder.Property(order => order.InterventionStatus).HasConversion<string>();
+        builder.HasIndex(order => order.TableSessionId)
+            .HasDatabaseName(DatabaseIndexNames.OrderTableSessionId);
         builder.HasIndex(order => order.IdempotencyKey)
             .IsUnique()
-            .HasDatabaseName("UX_Orders_IdempotencyKey");
+            .HasDatabaseName(DatabaseIndexNames.OrderIdempotencyKey);
+        builder.OwnsMany(order => order.Items, items =>
+        {
+            items.ToTable("OrderItems");
+            items.WithOwner().HasForeignKey("OrderId");
+            items.Property<int>("Id");
+            items.HasKey("OrderId", "Id");
+            items.Property(item => item.DrinkId).IsRequired();
+            items.Property(item => item.DrinkName).IsRequired();
+            items.Property(item => item.UnitPrice).HasColumnType("numeric(10,2)");
+            items.Property(item => item.Quantity).IsRequired();
+        });
+        builder.Navigation(order => order.Items)
+            .UsePropertyAccessMode(PropertyAccessMode.Field);
         builder.HasOne<TableSession>()
             .WithMany()
             .HasForeignKey(order => order.TableSessionId)

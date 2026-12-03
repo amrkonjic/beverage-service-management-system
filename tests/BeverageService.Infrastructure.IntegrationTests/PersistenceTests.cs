@@ -1,4 +1,5 @@
 using BeverageService.Domain;
+using BeverageService.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using System.Xml.Linq;
@@ -19,10 +20,12 @@ public sealed class PersistenceTests
     public async Task EntitiesAndEnumValuesSurviveDatabaseRoundTrip()
     {
         var table = Table.Create(NextTableNumber());
+        var drink = Drink.Create("Sparkling water", 3.25m);
         var waiterId = Guid.NewGuid();
         table.AssignTo(waiterId);
         var session = TableSession.Open(table.Id, DateTimeOffset.UtcNow);
-        var order = Order.Create(session.Id, Guid.NewGuid().ToString("D"));
+        var item = OrderItem.Create(drink.Id, drink.Name, drink.UnitPrice, 2);
+        var order = Order.Create(session.Id, Guid.NewGuid().ToString("D"), [item]);
         order.Claim(waiterId);
         order.MarkDelivered(DeliveryOutcome.WithoutIssue);
         var employeeId = Guid.NewGuid();
@@ -31,18 +34,24 @@ public sealed class PersistenceTests
 
         await using (var dbContext = _fixture.CreateDbContext())
         {
-            dbContext.AddRange(table, session, order);
+            dbContext.AddRange(table, drink, session, order);
             await dbContext.SaveChangesAsync();
         }
 
         await using var readContext = _fixture.CreateDbContext();
         var savedTable = await readContext.Tables.SingleAsync(item => item.Id == table.Id);
+        var savedDrink = await readContext.Drinks.SingleAsync(item => item.Id == drink.Id);
         var savedSession = await readContext.TableSessions
             .SingleAsync(item => item.Id == session.Id);
-        var savedOrder = await readContext.Orders.SingleAsync(item => item.Id == order.Id);
+        var savedOrder = await readContext.Orders
+            .Include(item => item.Items)
+            .SingleAsync(item => item.Id == order.Id);
 
         Assert.Equal(table.Number, savedTable.Number);
+        Assert.Equal(table.PublicCode, savedTable.PublicCode);
         Assert.Equal(waiterId, savedTable.AssignedWaiterId);
+        Assert.Equal("Sparkling water", savedDrink.Name);
+        Assert.Equal(3.25m, savedDrink.UnitPrice);
         Assert.Equal(TableSessionStatus.Closed, savedSession.Status);
         Assert.Equal(table.Id, savedSession.TableId);
         Assert.Equal(employeeId, savedSession.ClosedByEmployeeId);
@@ -50,6 +59,11 @@ public sealed class PersistenceTests
         Assert.Equal(DeliveryOutcome.WithoutIssue, savedOrder.DeliveryOutcome);
         Assert.Equal(InterventionStatus.NotRequired, savedOrder.InterventionStatus);
         Assert.Equal(session.Id, savedOrder.TableSessionId);
+        var savedItem = Assert.Single(savedOrder.Items);
+        Assert.Equal(drink.Id, savedItem.DrinkId);
+        Assert.Equal("Sparkling water", savedItem.DrinkName);
+        Assert.Equal(3.25m, savedItem.UnitPrice);
+        Assert.Equal(2, savedItem.Quantity);
 
         var storedOrderStatus = await readContext.Database
             .SqlQueryRaw<string>(
@@ -64,6 +78,57 @@ public sealed class PersistenceTests
 
         Assert.Equal("Delivered", storedOrderStatus);
         Assert.Equal("Closed", storedSessionStatus);
+
+        var storedPriceColumnTypes = await readContext.Database
+            .SqlQueryRaw<string>(
+                """
+                SELECT "table_name" || '.' || "column_name" || ':' ||
+                    "data_type" || '(' || "numeric_precision"::text || ',' || "numeric_scale"::text || ')' AS "Value"
+                FROM information_schema.columns
+                WHERE "table_name" IN ('Drinks', 'OrderItems')
+                    AND "column_name" = 'UnitPrice'
+                ORDER BY "table_name"
+                """)
+            .ToArrayAsync();
+        Assert.Equal(
+            new[] { "Drinks.UnitPrice:numeric(10,2)", "OrderItems.UnitPrice:numeric(10,2)" },
+            storedPriceColumnTypes);
+    }
+
+    [Fact]
+    public async Task PublicCodeMustBeUnique()
+    {
+        var firstTable = Table.Create(NextTableNumber());
+        var secondTable = Table.Create(NextTableNumber());
+
+        await using var dbContext = _fixture.CreateDbContext();
+        dbContext.Tables.AddRange(firstTable, secondTable);
+        await dbContext.SaveChangesAsync();
+
+        var exception = await Assert.ThrowsAsync<PostgresException>(
+            () => dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE \"Tables\" SET \"PublicCode\" = {firstTable.PublicCode} WHERE \"Id\" = {secondTable.Id}"));
+
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, exception.SqlState);
+        Assert.Equal(DatabaseIndexNames.TablePublicCode, exception.ConstraintName);
+    }
+
+    [Fact]
+    public async Task MigrationAssignsUniquePublicCodesToExistingTables()
+    {
+        await using var dbContext = _fixture.CreateDbContext();
+        await dbContext.Database.MigrateAsync("20261202162225_InitialCreate");
+
+        var existingTableId = Guid.NewGuid();
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"INSERT INTO \"Tables\" (\"Id\", \"Number\", \"AssignedWaiterId\") VALUES ({existingTableId}, {NextTableNumber()}, NULL)");
+
+        await dbContext.Database.MigrateAsync();
+
+        var publicCode = await dbContext.Database
+            .SqlQuery<Guid>($"SELECT \"PublicCode\" AS \"Value\" FROM \"Tables\" WHERE \"Id\" = {existingTableId}")
+            .SingleAsync();
+        Assert.NotEqual(Guid.Empty, publicCode);
     }
 
     [Fact]
@@ -85,7 +150,7 @@ public sealed class PersistenceTests
             var exception = await Assert.ThrowsAsync<DbUpdateException>(
                 () => dbContext.SaveChangesAsync());
 
-            AssertUniqueViolation(exception, "UX_TableSessions_Active_TableId");
+            AssertUniqueViolation(exception, DatabaseIndexNames.ActiveTableSessionTableId);
         }
 
         await using (var dbContext = _fixture.CreateDbContext())
@@ -114,7 +179,7 @@ public sealed class PersistenceTests
     public async Task SecondContextCannotSaveAStaleOrder()
     {
         var session = await CreateActiveSessionAsync();
-        var order = Order.Create(session.Id, Guid.NewGuid().ToString("D"));
+        var order = Order.Create(session.Id, Guid.NewGuid().ToString("D"), [CreateOrderItem()]);
         await using (var dbContext = _fixture.CreateDbContext())
         {
             dbContext.Orders.Add(order);
@@ -139,15 +204,15 @@ public sealed class PersistenceTests
     {
         var session = await CreateActiveSessionAsync();
         var idempotencyKey = Guid.NewGuid().ToString("D");
-        var firstOrder = Order.Create(session.Id, idempotencyKey);
-        var duplicateOrder = Order.Create(session.Id, idempotencyKey);
+        var firstOrder = Order.Create(session.Id, idempotencyKey, [CreateOrderItem()]);
+        var duplicateOrder = Order.Create(session.Id, idempotencyKey, [CreateOrderItem()]);
 
         await using var dbContext = _fixture.CreateDbContext();
         dbContext.Orders.AddRange(firstOrder, duplicateOrder);
         var exception = await Assert.ThrowsAsync<DbUpdateException>(
             () => dbContext.SaveChangesAsync());
 
-        AssertUniqueViolation(exception, "UX_Orders_IdempotencyKey");
+        AssertUniqueViolation(exception, DatabaseIndexNames.OrderIdempotencyKey);
     }
 
     [Fact]
@@ -191,6 +256,11 @@ public sealed class PersistenceTests
     private static int NextTableNumber()
     {
         return Random.Shared.Next(1, int.MaxValue);
+    }
+
+    private static OrderItem CreateOrderItem()
+    {
+        return OrderItem.Create(Guid.NewGuid(), "Water", 2m, 1);
     }
 
     private static void AssertUniqueViolation(DbUpdateException exception, string constraintName)
