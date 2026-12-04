@@ -11,6 +11,8 @@ public sealed class PostgreSqlFixture : IAsyncLifetime
 
     private DbContextOptions<BsmsDbContext> _options = null!;
 
+    public string ConnectionString => _container.GetConnectionString();
+
     public async Task InitializeAsync()
     {
         await _container.StartAsync();

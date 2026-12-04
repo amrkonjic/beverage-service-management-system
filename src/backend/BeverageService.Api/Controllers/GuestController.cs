@@ -10,16 +10,16 @@ namespace BeverageService.Api.Controllers;
 public sealed class GuestController(GuestOrderingService guestOrderingService) : ControllerBase
 {
     [AllowAnonymous]
-    [HttpPost("scan")]
-    [ProducesResponseType<GuestTokenResponse>(StatusCodes.Status200OK)]
+    [HttpPost("access")]
+    [ProducesResponseType<GuestAccessResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<GuestTokenResponse>> Scan(
-        ScanTableRequest request,
+    public async Task<ActionResult<GuestAccessResponse>> CreateAccess(
+        GuestAccessRequest request,
         CancellationToken cancellationToken)
     {
         try
         {
-            return Ok(await guestOrderingService.ScanTableAsync(request.PublicCode, cancellationToken));
+            return Ok(await guestOrderingService.AccessAsync(request.TableCode, cancellationToken));
         }
         catch (GuestRequestException exception)
         {
@@ -27,7 +27,7 @@ public sealed class GuestController(GuestOrderingService guestOrderingService) :
         }
     }
 
-    [Authorize]
+    [Authorize(Policy = GuestTokenService.AuthorizationPolicy)]
     [HttpGet("menu")]
     [ProducesResponseType<IReadOnlyCollection<MenuDrinkResponse>>(StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyCollection<MenuDrinkResponse>>> GetMenu(
@@ -48,7 +48,7 @@ public sealed class GuestController(GuestOrderingService guestOrderingService) :
         }
     }
 
-    [Authorize]
+    [Authorize(Policy = GuestTokenService.AuthorizationPolicy)]
     [HttpPost("orders")]
     [ProducesResponseType<GuestOrderResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]

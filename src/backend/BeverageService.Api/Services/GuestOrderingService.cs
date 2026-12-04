@@ -10,10 +10,15 @@ public sealed class GuestOrderingService(
     BsmsDbContext dbContext,
     GuestTokenService tokenService)
 {
-    public async Task<GuestTokenResponse> ScanTableAsync(
-        Guid publicCode,
+    public async Task<GuestAccessResponse> AccessAsync(
+        string tableCode,
         CancellationToken cancellationToken)
     {
+        if (!Guid.TryParse(tableCode, out var publicCode))
+        {
+            throw GuestRequestException.NotFound("The QR code does not identify a table.");
+        }
+
         var table = await dbContext.Tables
             .AsNoTracking()
             .SingleOrDefaultAsync(table => table.PublicCode == publicCode, cancellationToken);
@@ -23,7 +28,8 @@ public sealed class GuestOrderingService(
             throw GuestRequestException.NotFound("The QR code does not identify a table.");
         }
 
-        return tokenService.IssueTableToken(table.Id);
+        var token = tokenService.Issue(table.Id);
+        return new GuestAccessResponse(token.AccessToken, token.ExpiresAt, table.Number);
     }
 
     public async Task<IReadOnlyCollection<MenuDrinkResponse>> GetMenuAsync(

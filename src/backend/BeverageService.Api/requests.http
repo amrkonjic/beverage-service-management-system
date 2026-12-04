@@ -1,0 +1,16 @@
+@baseUrl = http://localhost:5088
+@tableCode = replace-with-a-table-PublicCode
+@accessToken = paste-accessToken-from-access-response
+
+### Request a guest access token
+POST {{baseUrl}}/api/guest/access
+Content-Type: application/json
+
+{
+  "tableCode": "{{tableCode}}"
+}
+
+### Read the available menu
+GET {{baseUrl}}/api/guest/menu
+Authorization: Bearer {{accessToken}}
+Accept: application/json

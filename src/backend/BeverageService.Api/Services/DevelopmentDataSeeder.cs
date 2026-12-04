@@ -11,30 +11,32 @@ public static class DevelopmentDataSeeder
         ILogger logger,
         CancellationToken cancellationToken = default)
     {
-        if (await HasApplicationDataAsync(dbContext, cancellationToken))
+        if (!await HasApplicationDataAsync(dbContext, cancellationToken))
         {
-            return;
+            var tables = Enumerable.Range(1, 10)
+                .Select(Table.Create)
+                .ToArray();
+            var drinks = new[]
+            {
+                Drink.Create("Still water", 2.50m),
+                Drink.Create("Sparkling water", 3.00m),
+                Drink.Create("Cola", 3.50m),
+                Drink.Create("Orange juice", 4.00m),
+                Drink.Create("Lemonade", 3.75m),
+                Drink.Create("Iced tea", 3.50m),
+                Drink.Create("Espresso", 3.00m)
+            };
+
+            dbContext.AddRange(tables);
+            dbContext.AddRange(drinks);
+            await dbContext.SaveChangesAsync(cancellationToken);
         }
 
-        var tables = Enumerable.Range(1, 10)
-            .Select(Table.Create)
-            .ToArray();
-        var drinks = new[]
-        {
-            Drink.Create("Still water", 2.50m),
-            Drink.Create("Sparkling water", 3.00m),
-            Drink.Create("Cola", 3.50m),
-            Drink.Create("Orange juice", 4.00m),
-            Drink.Create("Lemonade", 3.75m),
-            Drink.Create("Iced tea", 3.50m),
-            Drink.Create("Espresso", 3.00m)
-        };
-
-        dbContext.AddRange(tables);
-        dbContext.AddRange(drinks);
-        await dbContext.SaveChangesAsync(cancellationToken);
-
-        foreach (var table in tables)
+        var existingTables = await dbContext.Tables
+            .AsNoTracking()
+            .OrderBy(table => table.Number)
+            .ToArrayAsync(cancellationToken);
+        foreach (var table in existingTables)
         {
             logger.LogInformation(
                 "Development table {TableNumber} PublicCode: {PublicCode}",

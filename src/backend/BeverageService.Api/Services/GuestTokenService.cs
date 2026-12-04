@@ -1,70 +1,56 @@
-using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using BeverageService.Api.Models;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
 namespace BeverageService.Api.Services;
 
 public sealed class GuestTokenService
 {
+    public const string AuthenticationScheme = "Guest";
+    public const string AuthorizationPolicy = "Guest";
+    public const string Issuer = "BeverageService.Api.Guest";
+    public const string Audience = "BeverageService.Guest";
     public const string TableIdClaim = "tableId";
     public const string SessionIdClaim = "sessionId";
-    public const string TokenTypeClaim = "guestTokenType";
-    public const string IssuedAtClaim = "issuedAtUnixMilliseconds";
+    public const string IssuedAtClaim = JwtRegisteredClaimNames.Iat;
 
+    private readonly GuestTokenOptions _options;
+    private readonly TimeProvider _timeProvider;
     private readonly SigningCredentials _signingCredentials;
-    private readonly string _issuer;
-    private readonly string _audience;
-    private readonly TimeSpan _lifetime;
 
-    public GuestTokenService(IConfiguration configuration)
+    public GuestTokenService(
+        IOptions<GuestTokenOptions> options,
+        TimeProvider timeProvider)
     {
-        var key = configuration["Authentication:JwtKey"];
-        if (string.IsNullOrWhiteSpace(key))
-        {
-            throw new InvalidOperationException(
-                "The JWT signing key is missing. Configure Authentication:JwtKey with user-secrets.");
-        }
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(timeProvider);
 
-        var keyBytes = Encoding.UTF8.GetBytes(key);
+        _options = options.Value;
+        _timeProvider = timeProvider;
+
+        var keyBytes = Encoding.UTF8.GetBytes(_options.SigningKey);
         if (keyBytes.Length < 32)
         {
             throw new InvalidOperationException(
-                "The JWT signing key must contain at least 32 UTF-8 bytes.");
+                "Guest:SigningKey must contain at least 32 UTF-8 bytes. Set it with dotnet user-secrets.");
         }
 
-        _issuer = configuration["Authentication:Issuer"]
-            ?? throw new InvalidOperationException("Authentication:Issuer is not configured.");
-        _audience = configuration["Authentication:Audience"]
-            ?? throw new InvalidOperationException("Authentication:Audience is not configured.");
-
-        if (!int.TryParse(
-                configuration["GuestTokens:LifetimeMinutes"],
-                NumberStyles.None,
-                CultureInfo.InvariantCulture,
-                out var lifetimeMinutes)
-            || lifetimeMinutes <= 0)
-        {
-            throw new InvalidOperationException(
-                "GuestTokens:LifetimeMinutes must be a positive integer.");
-        }
-
-        _lifetime = TimeSpan.FromMinutes(lifetimeMinutes);
         _signingCredentials = new SigningCredentials(
             new SymmetricSecurityKey(keyBytes),
             SecurityAlgorithms.HmacSha256);
     }
 
-    public GuestTokenResponse IssueTableToken(Guid tableId)
+    public GuestTokenResponse Issue(Guid tableId, Guid? sessionId = null)
     {
-        return IssueToken(tableId, sessionId: null);
+        return IssueToken(tableId, sessionId, _timeProvider.GetUtcNow());
     }
 
     public GuestTokenResponse IssueSessionToken(Guid tableId, Guid sessionId)
     {
-        return IssueToken(tableId, sessionId);
+        return Issue(tableId, sessionId);
     }
 
     public GuestTokenResponse IssueSessionToken(
@@ -82,12 +68,12 @@ public sealed class GuestTokenService
             ValidateIssuerSigningKey = true,
             IssuerSigningKey = _signingCredentials.Key,
             ValidateIssuer = true,
-            ValidIssuer = _issuer,
+            ValidIssuer = Issuer,
             ValidateAudience = true,
-            ValidAudience = _audience,
+            ValidAudience = Audience,
             ValidateLifetime = true,
             RequireExpirationTime = true,
-            ClockSkew = TimeSpan.Zero
+            ClockSkew = TimeSpan.FromSeconds(30)
         };
     }
 
@@ -95,20 +81,19 @@ public sealed class GuestTokenService
     {
         access = null;
         var tableIdText = principal.FindFirst(TableIdClaim)?.Value;
-        var tokenType = principal.FindFirst(TokenTypeClaim)?.Value;
         var issuedAtText = principal.FindFirst(IssuedAtClaim)?.Value;
 
         if (!Guid.TryParse(tableIdText, out var tableId)
-            || !long.TryParse(issuedAtText, NumberStyles.None, CultureInfo.InvariantCulture, out var issuedAt)
-            || (tokenType != "table" && tokenType != "session"))
+            || !long.TryParse(issuedAtText, out var issuedAt))
         {
             return false;
         }
 
         Guid? sessionId = null;
-        if (tokenType == "session")
+        var sessionIdText = principal.FindFirst(SessionIdClaim)?.Value;
+        if (sessionIdText is not null)
         {
-            if (!Guid.TryParse(principal.FindFirst(SessionIdClaim)?.Value, out var parsedSessionId))
+            if (!Guid.TryParse(sessionIdText, out var parsedSessionId))
             {
                 return false;
             }
@@ -121,7 +106,7 @@ public sealed class GuestTokenService
             access = new GuestTokenAccess(
                 tableId,
                 sessionId,
-                DateTimeOffset.FromUnixTimeMilliseconds(issuedAt));
+                DateTimeOffset.FromUnixTimeSeconds(issuedAt));
             return true;
         }
         catch (ArgumentOutOfRangeException)
@@ -133,19 +118,19 @@ public sealed class GuestTokenService
     private GuestTokenResponse IssueToken(
         Guid tableId,
         Guid? sessionId,
-        DateTimeOffset? requestedIssuedAt = null)
+        DateTimeOffset issuedAt)
     {
-        var issuedAt = requestedIssuedAt.HasValue
-            ? DateTimeOffset.FromUnixTimeMilliseconds(requestedIssuedAt.Value.ToUnixTimeMilliseconds())
-            : DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        var expiresAt = DateTimeOffset.FromUnixTimeSeconds(
-            issuedAt.ToUnixTimeSeconds() + (long)_lifetime.TotalSeconds);
+        var lifetime = sessionId.HasValue
+            ? TimeSpan.FromHours(_options.SessionTokenHours)
+            : TimeSpan.FromMinutes(_options.PreOrderTokenMinutes);
+        var expiresAt = issuedAt.Add(lifetime);
         var claims = new List<Claim>
         {
             new(TableIdClaim, tableId.ToString("D")),
-            new(TokenTypeClaim, sessionId.HasValue ? "session" : "table"),
-            new(IssuedAtClaim, issuedAt.ToUnixTimeMilliseconds()
-                .ToString(CultureInfo.InvariantCulture))
+            new(
+                IssuedAtClaim,
+                issuedAt.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ClaimValueTypes.Integer64)
         };
 
         if (sessionId.HasValue)
@@ -154,12 +139,12 @@ public sealed class GuestTokenService
         }
 
         var token = new JwtSecurityToken(
-            _issuer,
-            _audience,
-            claims,
-            issuedAt.UtcDateTime,
-            expiresAt.UtcDateTime,
-            _signingCredentials);
+            issuer: Issuer,
+            audience: Audience,
+            claims: claims,
+            notBefore: null,
+            expires: expiresAt.UtcDateTime,
+            signingCredentials: _signingCredentials);
 
         return new GuestTokenResponse(
             new JwtSecurityTokenHandler().WriteToken(token),

@@ -4,7 +4,8 @@ using BeverageService.Api.Services;
 using BeverageService.Domain;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 
 namespace BeverageService.Infrastructure.IntegrationTests;
 
@@ -28,7 +29,9 @@ public sealed class GuestOrderingServiceTests
         await SaveAsync(table, drink, unavailableDrink);
 
         var service = CreateService();
-        var scanToken = await service.ScanTableAsync(table.PublicCode, CancellationToken.None);
+        var scanToken = await service.AccessAsync(
+            table.PublicCode.ToString("D"),
+            CancellationToken.None);
         var access = ReadAccess(scanToken.AccessToken);
         var menu = await service.GetMenuAsync(access.TableId, CancellationToken.None);
 
@@ -75,7 +78,9 @@ public sealed class GuestOrderingServiceTests
         await SaveAsync(table, drink);
         var service = CreateService();
         var access = ReadAccess(
-            (await service.ScanTableAsync(table.PublicCode, CancellationToken.None)).AccessToken);
+            (await service.AccessAsync(
+                table.PublicCode.ToString("D"),
+                CancellationToken.None)).AccessToken);
         var request = new GuestOrderRequest([new GuestOrderItemRequest(drink.Id, 1)]);
 
         var firstOrder = await service.SubmitOrderAsync(
@@ -104,7 +109,9 @@ public sealed class GuestOrderingServiceTests
         await SaveAsync(table, drink);
         var service = CreateService();
         var access = ReadAccess(
-            (await service.ScanTableAsync(table.PublicCode, CancellationToken.None)).AccessToken);
+            (await service.AccessAsync(
+                table.PublicCode.ToString("D"),
+                CancellationToken.None)).AccessToken);
 
         var exception = await Assert.ThrowsAsync<GuestRequestException>(() =>
             service.SubmitOrderAsync(
@@ -129,7 +136,9 @@ public sealed class GuestOrderingServiceTests
         await SaveAsync(table, drink);
         var service = CreateService();
         var access = ReadAccess(
-            (await service.ScanTableAsync(table.PublicCode, CancellationToken.None)).AccessToken);
+            (await service.AccessAsync(
+                table.PublicCode.ToString("D"),
+                CancellationToken.None)).AccessToken);
 
         var session = TableSession.Open(table.Id, DateTimeOffset.UtcNow);
         session.Close(
@@ -154,7 +163,9 @@ public sealed class GuestOrderingServiceTests
         var table = Table.Create(NextTableNumber());
         var drink = Drink.Create("Water", 2m);
         await SaveAsync(table, drink);
-        var scan = await CreateService().ScanTableAsync(table.PublicCode, CancellationToken.None);
+        var scan = await CreateService().AccessAsync(
+            table.PublicCode.ToString("D"),
+            CancellationToken.None);
         var access = ReadAccess(scan.AccessToken);
         var request = new GuestOrderRequest([new GuestOrderItemRequest(drink.Id, 1)]);
 
@@ -178,7 +189,9 @@ public sealed class GuestOrderingServiceTests
         var table = Table.Create(NextTableNumber());
         var drink = Drink.Create("Water", 2m);
         await SaveAsync(table, drink);
-        var scan = await CreateService().ScanTableAsync(table.PublicCode, CancellationToken.None);
+        var scan = await CreateService().AccessAsync(
+            table.PublicCode.ToString("D"),
+            CancellationToken.None);
         var access = ReadAccess(scan.AccessToken);
         var request = new GuestOrderRequest([new GuestOrderItemRequest(drink.Id, 1)]);
 
@@ -222,10 +235,9 @@ public sealed class GuestOrderingServiceTests
 
     private GuestTokenAccess ReadAccess(string token)
     {
-        var principal = new JwtSecurityTokenHandler().ValidateToken(
-            token,
-            _tokenService.CreateValidationParameters(),
-            out _);
+        var jwt = new JwtSecurityTokenHandler().ReadJwtToken(token);
+        var principal = new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity(jwt.Claims));
 
         Assert.True(GuestTokenService.TryGetAccess(principal, out var access));
         return access!;
@@ -233,17 +245,14 @@ public sealed class GuestOrderingServiceTests
 
     private static GuestTokenService CreateTokenService()
     {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
+        return new GuestTokenService(
+            Options.Create(new GuestTokenOptions
             {
-                ["Authentication:JwtKey"] = Convert.ToBase64String(new byte[32]),
-                ["Authentication:Issuer"] = "BeverageService.Api.Tests",
-                ["Authentication:Audience"] = "BeverageService.Guest.Tests",
-                ["GuestTokens:LifetimeMinutes"] = "15"
-            })
-            .Build();
-
-        return new GuestTokenService(configuration);
+                SigningKey = Convert.ToBase64String(new byte[32]),
+                PreOrderTokenMinutes = 15,
+                SessionTokenHours = 12
+            }),
+            new FakeTimeProvider());
     }
 
     private static int NextTableNumber()

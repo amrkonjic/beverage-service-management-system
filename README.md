@@ -34,14 +34,15 @@ notepad .env
 docker compose up -d
 
 $dbPassword = (Get-Content .env | Where-Object { $_ -match '^POSTGRES_PASSWORD=' } | Select-Object -First 1) -replace '^POSTGRES_PASSWORD=', ''
-dotnet user-secrets set "ConnectionStrings:Bsms" "Host=localhost;Port=5432;Database=bsms;Username=bsms;Password=$dbPassword" --project src\backend\BeverageService.Api
+$connectionString = "Host=localhost;Port=5433;Database=bsms;Username=bsms;Password=" + $dbPassword
+dotnet user-secrets set "ConnectionStrings:Bsms" $connectionString --project src\backend\BeverageService.Api
 
 $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
 $keyBytes = New-Object byte[] 32
 $rng.GetBytes($keyBytes)
 $jwtKey = [Convert]::ToBase64String($keyBytes)
 $rng.Dispose()
-dotnet user-secrets set "Authentication:JwtKey" $jwtKey --project src\backend\BeverageService.Api
+dotnet user-secrets set "Guest:SigningKey" $jwtKey --project src\backend\BeverageService.Api
 
 dotnet run --project src\backend\BeverageService.Api
 ```
@@ -65,7 +66,12 @@ biti dostupan i za `dotnet test`.
 
 Gostujući API:
 
-- `POST /api/guest/scan` — skenira QR identifikator stola i izdaje token.
+- `POST /api/guest/access` — šalje `tableCode` i izdaje gostujući token.
 - `GET /api/guest/menu` — vraća dostupna pića; zahtijeva token.
 - `POST /api/guest/orders` — šalje narudžbu; zahtijeva token i
   `Idempotency-Key` HTTP zaglavlje.
+
+Primjeri za access i menu nalaze se u
+[`src/backend/BeverageService.Api/requests.http`](src/backend/BeverageService.Api/requests.http).
+Zamijeni `@tableCode` s `PublicCode`-om iz razvojnih logova, pošalji access
+zahtjev, zatim kopiraj `accessToken` u `@accessToken` prije slanja menu zahtjeva.
