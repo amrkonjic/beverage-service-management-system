@@ -50,28 +50,33 @@ public sealed class GuestController(GuestOrderingService guestOrderingService) :
 
     [Authorize(Policy = GuestTokenService.AuthorizationPolicy)]
     [HttpPost("orders")]
+    [ProducesResponseType<GuestOrderResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<GuestOrderResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<GuestOrderResponse>> SubmitOrder(
-        GuestOrderRequest request,
+        [FromBody] IReadOnlyCollection<GuestOrderItemRequest?>? request,
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
         CancellationToken cancellationToken)
     {
         if (!GuestTokenService.TryGetAccess(User, out var access) || access is null)
         {
-            return Unauthorized();
+            return ToProblem(GuestRequestException.Unauthorized(
+                "The guest token is invalid. Please scan the QR code again."));
         }
 
         try
         {
-            var response = await guestOrderingService.SubmitOrderAsync(
+            var submission = await guestOrderingService.SubmitOrderAsync(
                 access,
                 idempotencyKey,
                 request,
                 cancellationToken);
 
-            return Ok(response);
+            return StatusCode(
+                submission.Created ? StatusCodes.Status201Created : StatusCodes.Status200OK,
+                submission.Response);
         }
         catch (GuestRequestException exception)
         {
@@ -81,13 +86,19 @@ public sealed class GuestController(GuestOrderingService guestOrderingService) :
 
     private ObjectResult ToProblem(GuestRequestException exception)
     {
+        var problem = new ProblemDetails
+        {
+            Status = exception.StatusCode,
+            Title = "Guest request was rejected.",
+            Detail = exception.Message
+        };
+        if (exception.Errors.Count > 0)
+        {
+            problem.Extensions["errors"] = exception.Errors;
+        }
+
         return StatusCode(
             exception.StatusCode,
-            new ProblemDetails
-            {
-                Status = exception.StatusCode,
-                Title = "Guest request was rejected.",
-                Detail = exception.Message
-            });
+            problem);
     }
 }

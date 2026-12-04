@@ -69,9 +69,14 @@ Gostujući API:
 - `POST /api/guest/access` — šalje `tableCode` i izdaje gostujući token.
 - `GET /api/guest/menu` — vraća dostupna pića; zahtijeva token.
 - `POST /api/guest/orders` — šalje narudžbu; zahtijeva token i
-  `Idempotency-Key` HTTP zaglavlje.
+  `Idempotency-Key` HTTP zaglavlje s UUID vrijednošću. Tijelo je JSON popis
+  stavki s `drinkId` i `quantity` (od 1 do 20); cijena se uvijek čita iz baze.
+  Prva predaja vraća 201, a ponavljanje istog ključa vraća spremljenu narudžbu
+  s 200.
 
-Primjeri za access i menu nalaze se u
+Primjeri za access, menu i narudžbe nalaze se u
 [`src/backend/BeverageService.Api/requests.http`](src/backend/BeverageService.Api/requests.http).
 Zamijeni `@tableCode` s `PublicCode`-om iz razvojnih logova, pošalji access
-zahtjev, zatim kopiraj `accessToken` u `@accessToken` prije slanja menu zahtjeva.
+zahtjev, zatim kopiraj `accessToken` u `@accessToken`. Za sljedeću narudžbu
+kopiraj `sessionToken` iz prvog odgovora u `@sessionToken`; pri ponavljanju
+zahtjeva zadrži isti `Idempotency-Key`.

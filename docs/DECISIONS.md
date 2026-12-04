@@ -79,12 +79,37 @@ Baza i backend ostaju izvor istine. Prijelazi stanja provjeravaju se i promjene 
 
 **Obrazloženje:** trajno stanje mora ostati ispravno i dohvatljivo čak i kada su zahtjevi istodobni ili klijent propusti obavijest.
 
+### 15. Trajanje gostujućih tokena (2026-12-04)
+Token izdan skeniranjem QR koda prije prve narudžbe vrijedi 15 minuta, a token vezan uz sesiju vrijedi 12 sati. Oba trajanja konfigurabilna su u postavkama aplikacije. Istek tokena ne zamjenjuje provjeru stanja sesije u bazi; sesijski token prihvaća se samo dok pripadajuća sesija postoji, aktivna je i pripada stolu iz tokena.
+
+Pre-order token bez `sessionId` odbacuje se ako je njegov `iat` manji ili jednak vremenu zadnjeg zatvaranja sesije za taj stol. Usporedba se radi na preciznosti sekunde, zaokruživanjem vremena zatvaranja naniže; token izdan u istoj sekundi zatvaranja odbacuje se. Gost tada treba ponovno skenirati QR kod.
+
+**Obrazloženje:** kratko trajanje ograničava izloženost pre-order tokena, dok baza ostaje izvor istine za sesiju. Usporedba na razini sekunde odbacuje dvojben slučaj na sigurniju stranu.
+
+### 16. Idempotentnost i validacija narudžbe gosta (2026-12-04)
+Svaki zahtjev za novu narudžbu mora imati `Idempotency-Key` u UUID formatu. Ključ je jedinstven u bazi. Ako se ključ ponovi za isti stol, API vraća izvornu narudžbu bez stvaranja nove; ako je tijelo ponovljenog zahtjeva drukčije, tijela se ne uspoređuju i svejedno se vraća izvorna narudžba. Korištenje ključa koji pripada drugom stolu odbija se kao konflikt.
+
+Stavke se validiraju na backendu: popis ne smije biti prazan, piće mora postojati i biti dostupno, isto piće ne smije se ponoviti u popisu, a količina mora biti od 1 do uključivo 20 po stavci. Naziv i cijena uzimaju se iz baze, a ne iz zahtjeva klijenta.
+
+**Obrazloženje:** UUID i jedinstveni indeks ograničavaju dvostruko spremanje pri ponovljenim HTTP zahtjevima. Vraćanje prvog rezultata bez usporedbe tijela pojednostavljuje ponavljanje nakon mrežnog prekida; prihvaćeno je ograničenje da klijent može poslati izmijenjeno tijelo pod istim ključem, a da API to ne prijavi.
+
+### 17. Istodobno otvaranje sesije i spremanje narudžbe (2026-12-04)
+Prva valjana narudžba i nova sesija spremaju se jednim `SaveChanges` pozivom, unutar EF Core transakcije. Parcijalni unique indeks u PostgreSQL-u jamči najviše jednu aktivnu sesiju po stolu. Ako dva zahtjeva istodobno pokušaju otvoriti sesiju, zahtjev koji izgubi utrku prepoznaje povredu indeksa po SQLSTATE-u `23505` i imenu ograničenja, očisti EF Core `ChangeTracker`, učita aktivnu sesiju pobjednika i jednom ponovno pokuša spremiti narudžbu. Retry stvara novu instancu `Order`; vrijednosne stavke narudžbe mogu se ponovno koristiti.
+
+Ako retry pogodi jedinstveni indeks idempotency ključa, API učitava i vraća već spremljenu narudžbu. Ako retry ne uspije iz drugog razloga, API vraća `409 Conflict` s uputom gostu da pokuša ponovno. Povredu idempotency indeksa iz prvog pokušaja također API obrađuje učitavanjem i vraćanjem postojeće narudžbe. Utrke se prepoznaju po SQLSTATE-u i imenu indeksa, ne po tekstu PostgreSQL poruke, te se bilježe na razini `Information`.
+
+**Obrazloženje:** transakcija sprečava da neuspjela narudžba ostavi praznu sesiju. Unique indeksi su konačni autoritet pri utrci, a ograničeni retry pridružuje narudžbu sesiji pobjedničkog zahtjeva bez neograničenog ponavljanja.
+
+### 18. Persistence odluke (2026-12-04)
+PostgreSQL je relacijska baza i izvor istine. EF Core konfiguracije i migracije u Infrastructure projektu upravljaju shemom. `OrderItem` je vrijednosni objekt spremljen kao EF Core owned collection u zasebnoj tablici; cijene pića i stavki narudžbe spremaju se kao `numeric(10,2)`. Domenski enum-i spremaju se kao tekstualne vrijednosti, a ne kao numerički ordinali.
+
+PostgreSQL `xmin` služi kao optimistic concurrency token za `Order`, `TableSession` i `Table`. Parcijalni unique indeks jamči najviše jednu aktivnu sesiju po stolu, a unique indeks na idempotency ključu jamči najviše jednu narudžbu po ključu.
+
+**Obrazloženje:** relacijska pohrana i migracije daju trajnu, verzioniranu shemu. Owned collection čuva stavke kao dio životnog ciklusa narudžbe bez zasebnog domenskog identiteta. `xmin` otkriva konkurentne izmjene redaka, dok jedinstveni indeksi provode ključne invariants čak i kad zahtjevi stignu istodobno.
+
 ## Open questions
 
-### NEPOTVRĐENO — Trajanje tokena izdanog skeniranjem QR koda
-Odlukom je utvrđeno da je token kratkotrajan, ali nije određeno njegovo točno trajanje.
-
-**Preporuka:** postaviti početno trajanje na 15 minuta i držati ga u konfiguraciji. Gost kojem token istekne može ponovno skenirati QR kod. Neovisno o isteku, zahtjev i dalje mora provjeriti aktivno stanje sesije u bazi, a token izdan prije zatvaranja prethodne sesije mora ostati nevažeći.
+Za sada nema otvorenih pitanja zabilježenih u ovom dokumentu.
 
 Record new decisions here with a date and a short explanation.
 Do not silently change confirmed decisions.

@@ -1,6 +1,9 @@
 @baseUrl = http://localhost:5088
 @tableCode = replace-with-a-table-PublicCode
 @accessToken = paste-accessToken-from-access-response
+@sessionToken = paste-session-token-from-order-response
+@orderKey = 5e1f4ee9-27ce-4278-9dd4-4fdb645fe3e6
+@drinkId = replace-with-a-drink-id-from-menu
 
 ### Request a guest access token
 POST {{baseUrl}}/api/guest/access
@@ -9,6 +12,45 @@ Content-Type: application/json
 {
   "tableCode": "{{tableCode}}"
 }
+
+### Submit an order with the pre-order token
+POST {{baseUrl}}/api/guest/orders
+Authorization: Bearer {{accessToken}}
+Idempotency-Key: {{orderKey}}
+Content-Type: application/json
+
+[
+  {
+    "drinkId": "{{drinkId}}",
+    "quantity": 2
+  }
+]
+
+### Repeat the exact request with the same key; expect the original order
+POST {{baseUrl}}/api/guest/orders
+Authorization: Bearer {{accessToken}}
+Idempotency-Key: {{orderKey}}
+Content-Type: application/json
+
+[
+  {
+    "drinkId": "{{drinkId}}",
+    "quantity": 2
+  }
+]
+
+### Submit a later order with the session token and a new key
+POST {{baseUrl}}/api/guest/orders
+Authorization: Bearer {{sessionToken}}
+Idempotency-Key: 3d837226-5ec7-4e16-a3d3-13164d7e2a8b
+Content-Type: application/json
+
+[
+  {
+    "drinkId": "{{drinkId}}",
+    "quantity": 1
+  }
+]
 
 ### Read the available menu
 GET {{baseUrl}}/api/guest/menu

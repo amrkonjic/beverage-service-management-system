@@ -13,8 +13,6 @@ public sealed record GuestAccessResponse(
 
 public sealed record MenuDrinkResponse(Guid Id, string Name, decimal UnitPrice);
 
-public sealed record GuestOrderRequest(IReadOnlyCollection<GuestOrderItemRequest>? Items);
-
 public sealed record GuestOrderItemRequest(Guid DrinkId, int Quantity);
 
 public sealed record GuestOrderItemResponse(
@@ -25,7 +23,7 @@ public sealed record GuestOrderItemResponse(
 
 public sealed record GuestOrderResponse(
     Guid OrderId,
-    Guid TableSessionId,
+    Guid SessionId,
     string Status,
     IReadOnlyCollection<GuestOrderItemResponse> Items,
     string? SessionToken,

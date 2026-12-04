@@ -25,13 +25,11 @@ Tradicionalni dio restorana u kojem gosti naručuju izravno od konobara nije dio
 
 - Svaki stol ima svoj QR kod.
 - QR kod identificira stol, a ne konkretnu grupu gostiju.
-- Backend upravlja pristupom gosta aktivnoj sesiji stola.
-- Svaka nova grupa gostiju treba imati novu sesiju.
+- Skeniranje QR koda izdaje potpisani pre-order token bez stvaranja sesije. Pre-order token vrijedi 15 minuta; token vezan uz sesiju vrijedi 12 sati. Oba su trajanja konfigurabilna.
 - Prva uspješno zaprimljena narudžba otvara sesiju stola.
-- Dodatne narudžbe iste grupe pripadaju istoj aktivnoj sesiji.
-- Nakon zatvaranja sesije stari pristup gosta ne smije omogućiti nove narudžbe u toj sesiji.
-
-Detalje o pristupu više gostiju istom stolu prije prve narudžbe potrebno je dodatno razraditi. Ne donositi tu arhitekturnu odluku bez prethodne analize.
+- Dok je sesija aktivna, sve nove narudžbe za taj stol pripadaju toj sesiji. Sustav ne razlikuje grupe gostiju koje istodobno koriste isti stol.
+- Nakon zatvaranja sesije token vezan uz nju ne omogućuje nove narudžbe. Pre-order token bez `sessionId` odbija se ako je njegov `iat` manji ili jednak vremenu zadnjeg zatvaranja sesije za stol, uz usporedbu na razini sekunde. Gost tada treba ponovno skenirati QR kod.
+- Istek tokena ne zamjenjuje provjeru sesije u bazi; token vezan uz sesiju prihvaća se samo ako sesija postoji, aktivna je i pripada stolu iz tokena.
 
 ## 4. Životni ciklus narudžbe
 
@@ -66,7 +64,7 @@ Kada backend zaprimi prvu valjanu narudžbu za slobodan stol:
 - stvara se nova sesija stola;
 - stol postaje zauzet.
 
-Dok je sesija aktivna, sve nove narudžbe iste grupe povezuju se s tom sesijom.
+Dok je sesija aktivna, sve nove narudžbe za taj stol povezuju se s tom sesijom, neovisno o tome koristi li stol ista ili druga grupa gostiju.
 
 Nakon isporuke pića stol ostaje zauzet, bez obzira na to je li konobar kliknuo točnicu ili X.
 
@@ -74,7 +72,7 @@ U prvoj verziji konobar ručno potvrđuje da je stol naplaćen i zatvara sesiju.
 
 Sustav u prvoj verziji ne obrađuje plaćanje niti izrađuje račun. Ručno zatvaranje sesije samo bilježi da je osoblje potvrdilo naplatu.
 
-Zatvaranje sesije treba spriječiti daljnje narudžbe putem starog pristupa gosta.
+Zatvaranje sesije treba spriječiti daljnje narudžbe putem tokena te sesije i pre-order tokena izdanog prije ili u istoj sekundi zatvaranja.
 
 Potrebno je razmotriti kako spriječiti zatvaranje sesije dok postoje narudžbe koje još zahtijevaju intervenciju voditelja.
 
@@ -132,6 +130,7 @@ Projekt započinje kao modularni monolit, a ne kao skup mikroservisa.
 ## 10. Važni principi
 
 - Poslovna pravila moraju biti validirana na backendu.
+- Svaki zahtjev za novu narudžbu mora sadržavati UUID `Idempotency-Key`. Ponovljeni ključ za isti stol vraća izvornu narudžbu; tijelo ponovljenog zahtjeva ne uspoređuje se s izvornim, pa se i uz drukčije tijelo vraća prvi rezultat. Ključ koji pripada drugom stolu odbija se.
 - Frontend ne smije biti izvor istine za stanje narudžbe ili stola.
 - Promjene stanja moraju biti trajno spremljene prije slanja real-time obavijesti.
 - Istovremeni zahtjevi ne smiju stvoriti nekonzistentno stanje.

@@ -4,6 +4,7 @@ using BeverageService.Api.Services;
 using BeverageService.Domain;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 
@@ -13,11 +14,13 @@ namespace BeverageService.Infrastructure.IntegrationTests;
 public sealed class GuestOrderingServiceTests
 {
     private readonly PostgreSqlFixture _fixture;
-    private readonly GuestTokenService _tokenService = CreateTokenService();
+    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
+    private readonly GuestTokenService _tokenService;
 
     public GuestOrderingServiceTests(PostgreSqlFixture fixture)
     {
         _fixture = fixture;
+        _tokenService = CreateTokenService(_clock);
     }
 
     [Fact]
@@ -29,10 +32,10 @@ public sealed class GuestOrderingServiceTests
         await SaveAsync(table, drink, unavailableDrink);
 
         var service = CreateService();
-        var scanToken = await service.AccessAsync(
+        var accessToken = await service.AccessAsync(
             table.PublicCode.ToString("D"),
             CancellationToken.None);
-        var access = ReadAccess(scanToken.AccessToken);
+        var access = ReadAccess(accessToken.AccessToken);
         var menu = await service.GetMenuAsync(access.TableId, CancellationToken.None);
 
         var menuItem = Assert.Single(menu, item => item.Id == drink.Id);
@@ -41,13 +44,15 @@ public sealed class GuestOrderingServiceTests
         Assert.Equal(drink.UnitPrice, menuItem.UnitPrice);
         Assert.DoesNotContain(menu, item => item.Id == unavailableDrink.Id);
 
-        var orderResult = await service.SubmitOrderAsync(
+        var submission = await service.SubmitOrderAsync(
             access,
-            "first-order-key",
-            new GuestOrderRequest([new GuestOrderItemRequest(drink.Id, 2)]),
+            "1d99e62e-d2a8-4fe5-90e5-6140827c3e3a",
+            [new GuestOrderItemRequest(drink.Id, 2)],
             CancellationToken.None);
+        var orderResult = submission.Response;
 
-        Assert.NotEqual(Guid.Empty, orderResult.TableSessionId);
+        Assert.True(submission.Created);
+        Assert.NotEqual(Guid.Empty, orderResult.SessionId);
         Assert.NotNull(orderResult.SessionToken);
         Assert.NotNull(orderResult.SessionTokenExpiresAt);
         var orderItem = Assert.Single(orderResult.Items);
@@ -65,7 +70,7 @@ public sealed class GuestOrderingServiceTests
             .Include(order => order.Items)
             .SingleAsync(order => order.Id == orderResult.OrderId);
         var savedSession = await verifyContext.TableSessions
-            .SingleAsync(session => session.Id == orderResult.TableSessionId);
+            .SingleAsync(session => session.Id == orderResult.SessionId);
         Assert.Equal(TableSessionStatus.Active, savedSession.Status);
         Assert.Equal("Sparkling water", Assert.Single(savedOrder.Items).DrinkName);
     }
@@ -81,24 +86,27 @@ public sealed class GuestOrderingServiceTests
             (await service.AccessAsync(
                 table.PublicCode.ToString("D"),
                 CancellationToken.None)).AccessToken);
-        var request = new GuestOrderRequest([new GuestOrderItemRequest(drink.Id, 1)]);
+        var request = new[] { new GuestOrderItemRequest(drink.Id, 1) };
+        const string idempotencyKey = "3b1644ef-4bdb-40dd-a7dd-73d742be3e87";
 
         var firstOrder = await service.SubmitOrderAsync(
             access,
-            "same-key",
+            idempotencyKey,
             request,
             CancellationToken.None);
-        var repeatedOrder = await service.SubmitOrderAsync(
+        var repeatedSubmission = await service.SubmitOrderAsync(
             access,
-            "same-key",
-            new GuestOrderRequest([]),
+            idempotencyKey,
+            [],
             CancellationToken.None);
+        var repeatedOrder = repeatedSubmission.Response;
 
-        Assert.Equal(firstOrder.OrderId, repeatedOrder.OrderId);
-        Assert.Equal(firstOrder.SessionToken, repeatedOrder.SessionToken);
+        Assert.Equal(firstOrder.Response.OrderId, repeatedOrder.OrderId);
+        Assert.Equal(firstOrder.Response.SessionToken, repeatedOrder.SessionToken);
+        Assert.False(repeatedSubmission.Created);
         await using var verifyContext = _fixture.CreateDbContext();
-        Assert.Equal(1, await verifyContext.Orders.CountAsync(
-            order => order.IdempotencyKey == "same-key"));
+        Assert.Equal(1, await verifyContext.Orders.CountAsync(order =>
+            order.IdempotencyKey == idempotencyKey));
     }
 
     [Fact]
@@ -116,16 +124,16 @@ public sealed class GuestOrderingServiceTests
         var exception = await Assert.ThrowsAsync<GuestRequestException>(() =>
             service.SubmitOrderAsync(
                 access,
-                "unavailable-drink-key",
-                new GuestOrderRequest([new GuestOrderItemRequest(drink.Id, 1)]),
+                "d07dc4b8-550e-4e16-a4cc-b029b9337b94",
+                [new GuestOrderItemRequest(drink.Id, 1)],
                 CancellationToken.None));
 
-        Assert.Equal(StatusCodes.Status409Conflict, exception.StatusCode);
+        Assert.Equal(StatusCodes.Status400BadRequest, exception.StatusCode);
         await using var verifyContext = _fixture.CreateDbContext();
         Assert.False(await verifyContext.TableSessions.AnyAsync(
             session => session.TableId == table.Id));
         Assert.False(await verifyContext.Orders.AnyAsync(
-            order => order.IdempotencyKey == "unavailable-drink-key"));
+            order => order.IdempotencyKey == "d07dc4b8-550e-4e16-a4cc-b029b9337b94"));
     }
 
     [Fact]
@@ -140,21 +148,23 @@ public sealed class GuestOrderingServiceTests
                 table.PublicCode.ToString("D"),
                 CancellationToken.None)).AccessToken);
 
-        var session = TableSession.Open(table.Id, DateTimeOffset.UtcNow);
+        var session = TableSession.Open(table.Id, _clock.GetUtcNow());
         session.Close(
             Guid.NewGuid(),
-            DateTimeOffset.UtcNow.AddSeconds(1),
+            _clock.GetUtcNow().AddSeconds(2),
             Array.Empty<Order>());
         await SaveAsync(session);
+        _clock.Advance(TimeSpan.FromSeconds(3));
 
         var exception = await Assert.ThrowsAsync<GuestRequestException>(() =>
             service.SubmitOrderAsync(
                 access,
-                "stale-token-key",
-                new GuestOrderRequest([new GuestOrderItemRequest(drink.Id, 1)]),
+                "a35f72b7-6394-412e-a680-0ac57f80cb76",
+                [new GuestOrderItemRequest(drink.Id, 1)],
                 CancellationToken.None));
 
-        Assert.Equal(StatusCodes.Status409Conflict, exception.StatusCode);
+        Assert.Equal(StatusCodes.Status401Unauthorized, exception.StatusCode);
+        Assert.Contains("scan the QR code again", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -167,16 +177,16 @@ public sealed class GuestOrderingServiceTests
             table.PublicCode.ToString("D"),
             CancellationToken.None);
         var access = ReadAccess(scan.AccessToken);
-        var request = new GuestOrderRequest([new GuestOrderItemRequest(drink.Id, 1)]);
+        var request = new[] { new GuestOrderItemRequest(drink.Id, 1) };
 
         var results = await Task.WhenAll(
-            SubmitWithNewContextAsync(access, "parallel-one", request),
-            SubmitWithNewContextAsync(access, "parallel-two", request));
+            SubmitWithNewContextAsync(access, "10000000-0000-0000-0000-000000000001", request),
+            SubmitWithNewContextAsync(access, "10000000-0000-0000-0000-000000000002", request));
 
-        Assert.Equal(results[0].TableSessionId, results[1].TableSessionId);
+        Assert.Equal(results[0].Response.SessionId, results[1].Response.SessionId);
         await using var verifyContext = _fixture.CreateDbContext();
         Assert.Equal(2, await verifyContext.Orders.CountAsync(
-            order => order.TableSessionId == results[0].TableSessionId));
+            order => order.TableSessionId == results[0].Response.SessionId));
         Assert.Equal(
             1,
             await verifyContext.TableSessions.CountAsync(session =>
@@ -193,30 +203,35 @@ public sealed class GuestOrderingServiceTests
             table.PublicCode.ToString("D"),
             CancellationToken.None);
         var access = ReadAccess(scan.AccessToken);
-        var request = new GuestOrderRequest([new GuestOrderItemRequest(drink.Id, 1)]);
+        var request = new[] { new GuestOrderItemRequest(drink.Id, 1) };
+        const string idempotencyKey = "20000000-0000-0000-0000-000000000001";
 
         var results = await Task.WhenAll(
-            SubmitWithNewContextAsync(access, "parallel-same-key", request),
-            SubmitWithNewContextAsync(access, "parallel-same-key", request));
+            SubmitWithNewContextAsync(access, idempotencyKey, request),
+            SubmitWithNewContextAsync(access, idempotencyKey, request));
 
-        Assert.Equal(results[0].OrderId, results[1].OrderId);
-        Assert.Equal(results[0].SessionToken, results[1].SessionToken);
+        Assert.Equal(results[0].Response.OrderId, results[1].Response.OrderId);
+        Assert.Equal(results[0].Response.SessionToken, results[1].Response.SessionToken);
         await using var verifyContext = _fixture.CreateDbContext();
         Assert.Equal(
             1,
             await verifyContext.Orders.CountAsync(order =>
-                order.IdempotencyKey == "parallel-same-key"));
+                order.IdempotencyKey == idempotencyKey));
     }
 
     private GuestOrderingService CreateService()
     {
-        return new GuestOrderingService(_fixture.CreateDbContext(), _tokenService);
+        return new GuestOrderingService(
+            _fixture.CreateDbContext(),
+            _tokenService,
+            _clock,
+            NullLogger<GuestOrderingService>.Instance);
     }
 
-    private async Task<GuestOrderResponse> SubmitWithNewContextAsync(
+    private async Task<GuestOrderSubmission> SubmitWithNewContextAsync(
         GuestTokenAccess access,
         string idempotencyKey,
-        GuestOrderRequest request)
+        IReadOnlyCollection<GuestOrderItemRequest?> request)
     {
         var service = CreateService();
         return await service.SubmitOrderAsync(
@@ -243,7 +258,7 @@ public sealed class GuestOrderingServiceTests
         return access!;
     }
 
-    private static GuestTokenService CreateTokenService()
+    private static GuestTokenService CreateTokenService(FakeTimeProvider clock)
     {
         return new GuestTokenService(
             Options.Create(new GuestTokenOptions
@@ -252,7 +267,7 @@ public sealed class GuestOrderingServiceTests
                 PreOrderTokenMinutes = 15,
                 SessionTokenHours = 12
             }),
-            new FakeTimeProvider());
+            clock);
     }
 
     private static int NextTableNumber()

@@ -8,8 +8,12 @@ namespace BeverageService.Api.Services;
 
 public sealed class GuestOrderingService(
     BsmsDbContext dbContext,
-    GuestTokenService tokenService)
+    GuestTokenService tokenService,
+    TimeProvider timeProvider,
+    ILogger<GuestOrderingService> logger)
 {
+    private const int MaximumQuantityPerDrink = 20;
+
     public async Task<GuestAccessResponse> AccessAsync(
         string tableCode,
         CancellationToken cancellationToken)
@@ -54,31 +58,32 @@ public sealed class GuestOrderingService(
             .ToArrayAsync(cancellationToken);
     }
 
-    public async Task<GuestOrderResponse> SubmitOrderAsync(
+    public async Task<GuestOrderSubmission> SubmitOrderAsync(
         GuestTokenAccess access,
         string? idempotencyKey,
-        GuestOrderRequest request,
+        IReadOnlyCollection<GuestOrderItemRequest?>? requestedItems,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(idempotencyKey))
+        var session = await ValidateAccessAndFindActiveSessionAsync(access, cancellationToken);
+
+        if (!Guid.TryParse(idempotencyKey, out var parsedIdempotencyKey))
         {
-            throw GuestRequestException.BadRequest("The Idempotency-Key header is required.");
+            throw GuestRequestException.BadRequest(
+                "The Idempotency-Key header must contain a UUID.");
         }
 
-        var previousOrder = await dbContext.Orders
-            .Include(order => order.Items)
-            .SingleOrDefaultAsync(
-                order => order.IdempotencyKey == idempotencyKey,
-                cancellationToken);
+        idempotencyKey = parsedIdempotencyKey.ToString("D");
+        var previousOrder = await FindOrderByIdempotencyKeyAsync(
+            idempotencyKey,
+            cancellationToken);
         if (previousOrder is not null)
         {
             return await ReturnPreviousOrderAsync(previousOrder, access.TableId, cancellationToken);
         }
 
-        var orderItems = await CreateOrderItemsAsync(request, cancellationToken);
-        var session = await FindSessionForOrderAsync(access, cancellationToken);
+        var orderItems = await CreateOrderItemsAsync(requestedItems, cancellationToken);
         var createdSession = session is null;
-        session ??= TableSession.Open(access.TableId, DateTimeOffset.UtcNow);
+        session ??= TableSession.Open(access.TableId, timeProvider.GetUtcNow());
 
         var order = Order.Create(session.Id, idempotencyKey, orderItems);
         if (createdSession)
@@ -96,16 +101,21 @@ public sealed class GuestOrderingService(
             when (HasUniqueViolation(exception, DatabaseIndexNames.OrderIdempotencyKey))
         {
             dbContext.ChangeTracker.Clear();
+            logger.LogInformation(
+                "A concurrent order already used idempotency key {IdempotencyKey}. Returning the existing order.",
+                idempotencyKey);
             return await ReturnConcurrentOrderAsync(
                 idempotencyKey,
                 access.TableId,
-                exception,
                 cancellationToken);
         }
         catch (DbUpdateException exception)
             when (createdSession
                 && HasUniqueViolation(exception, DatabaseIndexNames.ActiveTableSessionTableId))
         {
+            logger.LogInformation(
+                "Another request opened a session for table {TableId}. Retrying the order in that session.",
+                access.TableId);
             dbContext.ChangeTracker.Clear();
             session = await dbContext.TableSessions.SingleOrDefaultAsync(
                 candidate => candidate.TableId == access.TableId
@@ -113,11 +123,11 @@ public sealed class GuestOrderingService(
                 cancellationToken);
             if (session is null)
             {
-                throw new InvalidOperationException(
-                    "A concurrent session was expected but could not be found.",
-                    exception);
+                throw GuestRequestException.Conflict(
+                    "The order could not be saved because the table changed concurrently. Please try again.");
             }
 
+            // The first Order was detached by ChangeTracker.Clear(); retry with a new entity instance.
             order = Order.Create(session.Id, idempotencyKey, orderItems);
             dbContext.Orders.Add(order);
             try
@@ -125,66 +135,103 @@ public sealed class GuestOrderingService(
                 await dbContext.SaveChangesAsync(cancellationToken);
             }
             catch (DbUpdateException retryException)
-                when (HasUniqueViolation(retryException, DatabaseIndexNames.OrderIdempotencyKey))
             {
                 dbContext.ChangeTracker.Clear();
-                return await ReturnConcurrentOrderAsync(
-                    idempotencyKey,
-                    access.TableId,
+                if (HasUniqueViolation(retryException, DatabaseIndexNames.OrderIdempotencyKey))
+                {
+                    logger.LogInformation(
+                        "A concurrent order used idempotency key {IdempotencyKey} during the session retry. Returning the existing order.",
+                        idempotencyKey);
+                    return await ReturnConcurrentOrderAsync(
+                        idempotencyKey,
+                        access.TableId,
+                        cancellationToken);
+                }
+
+                logger.LogInformation(
                     retryException,
-                    cancellationToken);
+                    "The order retry for table {TableId} failed because of a concurrent database change.",
+                    access.TableId);
+                throw GuestRequestException.Conflict(
+                    "The order could not be saved because the table changed concurrently. Please try again.");
             }
         }
 
-        return CreateOrderResponse(order, session, issueSessionToken: true);
+        return CreateOrderResponse(order, session);
     }
 
     private async Task<IReadOnlyCollection<OrderItem>> CreateOrderItemsAsync(
-        GuestOrderRequest request,
+        IReadOnlyCollection<GuestOrderItemRequest?>? requestedItems,
         CancellationToken cancellationToken)
     {
-        if (request.Items is null || request.Items.Count == 0)
+        var errors = new List<string>();
+        if (requestedItems is null || requestedItems.Count == 0)
         {
-            throw GuestRequestException.BadRequest("An order must contain at least one drink.");
+            errors.Add("An order must contain at least one drink.");
+            throw GuestRequestException.BadRequest("The order items are invalid.", errors);
         }
 
-        if (request.Items.Any(item => item is null))
+        var nonNullItems = requestedItems.Where(item => item is not null).ToArray();
+        if (nonNullItems.Length != requestedItems.Count)
         {
-            throw GuestRequestException.BadRequest("Order items cannot be null.");
+            errors.Add("Order items cannot be null.");
         }
 
-        if (request.Items.Any(item => item.DrinkId == Guid.Empty || item.Quantity < 1))
+        foreach (var item in nonNullItems)
         {
-            throw GuestRequestException.BadRequest(
-                "Each order item must have a drink ID and a quantity of at least one.");
+            if (item!.DrinkId == Guid.Empty)
+            {
+                errors.Add("Each order item must include a valid drink ID.");
+            }
+
+            if (item.Quantity < 1 || item.Quantity > MaximumQuantityPerDrink)
+            {
+                errors.Add(
+                    $"Quantity for drink '{item.DrinkId}' must be between 1 and {MaximumQuantityPerDrink}.");
+            }
         }
 
-        if (request.Items.Select(item => item.DrinkId).Distinct().Count() != request.Items.Count)
+        var duplicateDrinkIds = nonNullItems
+            .GroupBy(item => item!.DrinkId)
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key)
+            .ToArray();
+        foreach (var drinkId in duplicateDrinkIds)
         {
-            throw GuestRequestException.BadRequest(
-                "A drink can appear only once; use its quantity for multiple units.");
+            errors.Add(
+                $"Drink '{drinkId}' appears more than once. Use its quantity instead.");
         }
 
-        var drinkIds = request.Items.Select(item => item.DrinkId).ToArray();
+        var drinkIds = nonNullItems
+            .Where(item => item!.DrinkId != Guid.Empty)
+            .Select(item => item!.DrinkId)
+            .Distinct()
+            .ToArray();
         var drinks = await dbContext.Drinks
             .Where(drink => drinkIds.Contains(drink.Id))
             .ToDictionaryAsync(drink => drink.Id, cancellationToken);
 
-        var items = new List<OrderItem>(request.Items.Count);
-        foreach (var requestedItem in request.Items)
+        foreach (var drinkId in drinkIds)
         {
-            if (!drinks.TryGetValue(requestedItem.DrinkId, out var drink))
+            if (!drinks.TryGetValue(drinkId, out var drink))
             {
-                throw GuestRequestException.BadRequest(
-                    $"Drink '{requestedItem.DrinkId}' does not exist.");
+                errors.Add($"Drink '{drinkId}' does not exist.");
             }
-
-            if (!drink.IsAvailable)
+            else if (!drink.IsAvailable)
             {
-                throw GuestRequestException.Conflict(
-                    $"Drink '{drink.Name}' is no longer available.");
+                errors.Add($"Drink '{drink.Name}' is no longer available.");
             }
+        }
 
+        if (errors.Count > 0)
+        {
+            throw GuestRequestException.BadRequest("The order items are invalid.", errors);
+        }
+
+        var items = new List<OrderItem>(nonNullItems.Length);
+        foreach (var requestedItem in nonNullItems)
+        {
+            var drink = drinks[requestedItem!.DrinkId];
             items.Add(OrderItem.Create(
                 drink.Id,
                 drink.Name,
@@ -195,7 +242,7 @@ public sealed class GuestOrderingService(
         return items;
     }
 
-    private async Task<TableSession?> FindSessionForOrderAsync(
+    private async Task<TableSession?> ValidateAccessAndFindActiveSessionAsync(
         GuestTokenAccess access,
         CancellationToken cancellationToken)
     {
@@ -208,8 +255,8 @@ public sealed class GuestOrderingService(
 
             if (session is null || !session.AcceptsNewOrders)
             {
-                throw GuestRequestException.Conflict(
-                    "The guest token is not bound to an active session for this table.");
+                throw GuestRequestException.Unauthorized(
+                    "This guest session is no longer active. Please scan the QR code again.");
             }
 
             return session;
@@ -219,10 +266,11 @@ public sealed class GuestOrderingService(
             .Where(session => session.TableId == access.TableId
                 && session.Status == TableSessionStatus.Closed)
             .MaxAsync(session => (DateTimeOffset?)session.ClosedAt, cancellationToken);
-        if (latestClosedAt.HasValue && access.IssuedAt < latestClosedAt.Value)
+        if (latestClosedAt.HasValue
+            && access.IssuedAt.ToUnixTimeSeconds() <= latestClosedAt.Value.ToUnixTimeSeconds())
         {
-            throw GuestRequestException.Conflict(
-                "This QR token was issued before the previous session closed. Scan the QR code again.");
+            throw GuestRequestException.Unauthorized(
+                "This QR token predates the previous session closure. Please scan the QR code again.");
         }
 
         return await dbContext.TableSessions.SingleOrDefaultAsync(
@@ -231,7 +279,7 @@ public sealed class GuestOrderingService(
             cancellationToken);
     }
 
-    private async Task<GuestOrderResponse> ReturnPreviousOrderAsync(
+    private async Task<GuestOrderSubmission> ReturnPreviousOrderAsync(
         Order order,
         Guid tableId,
         CancellationToken cancellationToken)
@@ -245,16 +293,12 @@ public sealed class GuestOrderingService(
                 "The Idempotency-Key has already been used for another table.");
         }
 
-        return CreateOrderResponse(
-            order,
-            session,
-            issueSessionToken: session.AcceptsNewOrders);
+        return CreateOrderResponse(order, session) with { Created = false };
     }
 
-    private async Task<GuestOrderResponse> ReturnConcurrentOrderAsync(
+    private async Task<GuestOrderSubmission> ReturnConcurrentOrderAsync(
         string idempotencyKey,
         Guid tableId,
-        DbUpdateException originalException,
         CancellationToken cancellationToken)
     {
         var order = await dbContext.Orders
@@ -264,34 +308,41 @@ public sealed class GuestOrderingService(
                 cancellationToken);
         if (order is null)
         {
-            throw new InvalidOperationException(
-                "A concurrent order with this idempotency key could not be found.",
-                originalException);
+            throw GuestRequestException.Conflict(
+                "The order could not be saved because another request changed the table. Please try again.");
         }
 
         return await ReturnPreviousOrderAsync(order, tableId, cancellationToken);
     }
 
-    private GuestOrderResponse CreateOrderResponse(
-        Order order,
-        TableSession session,
-        bool issueSessionToken)
+    private GuestOrderSubmission CreateOrderResponse(Order order, TableSession session)
     {
-        var sessionToken = issueSessionToken
-            ? tokenService.IssueSessionToken(session.TableId, session.Id, order.CreatedAt)
-            : null;
+        var sessionToken = tokenService.IssueSessionToken(session.TableId, session.Id);
 
-        return new GuestOrderResponse(
-            order.Id,
-            session.Id,
-            order.Status.ToString(),
-            order.Items.Select(item => new GuestOrderItemResponse(
-                item.DrinkId,
-                item.DrinkName,
-                item.UnitPrice,
-                item.Quantity)).ToArray(),
-            sessionToken?.AccessToken,
-            sessionToken?.ExpiresAt);
+        return new GuestOrderSubmission(
+            new GuestOrderResponse(
+                order.Id,
+                session.Id,
+                order.Status.ToString(),
+                order.Items.Select(item => new GuestOrderItemResponse(
+                    item.DrinkId,
+                    item.DrinkName,
+                    item.UnitPrice,
+                    item.Quantity)).ToArray(),
+                sessionToken.AccessToken,
+                sessionToken.ExpiresAt),
+            Created: true);
+    }
+
+    private Task<Order?> FindOrderByIdempotencyKeyAsync(
+        string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        return dbContext.Orders
+            .Include(order => order.Items)
+            .SingleOrDefaultAsync(
+                order => order.IdempotencyKey == idempotencyKey,
+                cancellationToken);
     }
 
     private static bool HasUniqueViolation(DbUpdateException exception, string indexName)
@@ -301,3 +352,5 @@ public sealed class GuestOrderingService(
             && postgresException.ConstraintName == indexName;
     }
 }
+
+public sealed record GuestOrderSubmission(GuestOrderResponse Response, bool Created);
