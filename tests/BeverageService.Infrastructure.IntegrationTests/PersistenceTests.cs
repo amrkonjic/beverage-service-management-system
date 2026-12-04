@@ -132,6 +132,53 @@ public sealed class PersistenceTests
     }
 
     [Fact]
+    public async Task IdentityMigrationCreatesStandardTablesWithoutEmployeeForeignKeys()
+    {
+        await using var dbContext = _fixture.CreateDbContext();
+        var identityTables = await dbContext.Database
+            .SqlQueryRaw<string>(
+                """
+                SELECT "table_name" AS "Value"
+                FROM information_schema.tables
+                WHERE table_schema = 'public'
+                    AND "table_name" LIKE 'AspNet%'
+                ORDER BY "table_name"
+                """)
+            .ToArrayAsync();
+        Assert.Equal(
+            new[]
+            {
+                "AspNetRoleClaims",
+                "AspNetRoles",
+                "AspNetUserClaims",
+                "AspNetUserLogins",
+                "AspNetUserRoles",
+                "AspNetUserTokens",
+                "AspNetUsers"
+            },
+            identityTables);
+
+        var employeeForeignKeyExists = await dbContext.Database
+            .SqlQueryRaw<bool>(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.table_constraints constraint_info
+                    JOIN information_schema.constraint_column_usage column_info
+                        ON column_info.constraint_name = constraint_info.constraint_name
+                        AND column_info.constraint_schema = constraint_info.constraint_schema
+                    WHERE constraint_info.constraint_type = 'FOREIGN KEY'
+                        AND constraint_info.table_schema = 'public'
+                        AND constraint_info.table_name IN (
+                            'Orders', 'ScheduleLocks', 'TableSessions', 'Tables')
+                        AND column_info.table_name = 'AspNetUsers'
+                ) AS "Value"
+                """)
+            .SingleAsync();
+        Assert.False(employeeForeignKeyExists);
+    }
+
+    [Fact]
     public async Task OnlyOneActiveSessionPerTableIsAllowedAndCanBeReopenedAfterClose()
     {
         var table = Table.Create(NextTableNumber());

@@ -17,14 +17,23 @@ public sealed class GuestApiFactory : WebApplicationFactory<Program>
     public GuestApiFactory(
         string connectionString,
         string? signingKey = null,
-        DateTimeOffset? initialTime = null)
+        DateTimeOffset? initialTime = null,
+        string? employeeSigningKey = null,
+        int employeeTokenHours = 12)
     {
         _connectionString = connectionString;
         SigningKey = signingKey ?? Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        EmployeeSigningKey = employeeSigningKey
+            ?? Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        EmployeeTokenHours = employeeTokenHours;
         Clock = new FakeTimeProvider(initialTime ?? DateTimeOffset.UtcNow);
     }
 
     public string SigningKey { get; }
+
+    public string EmployeeSigningKey { get; }
+
+    public int EmployeeTokenHours { get; }
 
     public FakeTimeProvider Clock { get; }
 
@@ -38,7 +47,10 @@ public sealed class GuestApiFactory : WebApplicationFactory<Program>
                 ["ConnectionStrings:Bsms"] = _connectionString,
                 ["Guest:SigningKey"] = SigningKey,
                 ["Guest:PreOrderTokenMinutes"] = "15",
-                ["Guest:SessionTokenHours"] = "12"
+                ["Guest:SessionTokenHours"] = "12",
+                ["Employee:SigningKey"] = EmployeeSigningKey,
+                ["Employee:TokenHours"] = EmployeeTokenHours.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture)
             });
         });
 

@@ -1,9 +1,12 @@
 using BeverageService.Domain;
+using BeverageService.Infrastructure.Identity;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
 namespace BeverageService.Infrastructure.Persistence;
 
-public sealed class BsmsDbContext : DbContext
+public sealed class BsmsDbContext : IdentityDbContext<Employee, IdentityRole<Guid>, Guid>
 {
     public BsmsDbContext(DbContextOptions<BsmsDbContext> options)
         : base(options)
@@ -22,6 +25,7 @@ public sealed class BsmsDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(BsmsDbContext).Assembly);
     }
 }

@@ -1,5 +1,7 @@
 using BeverageService.Domain;
+using BeverageService.Infrastructure.Identity;
 using BeverageService.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace BeverageService.Api.Services;
@@ -8,6 +10,9 @@ public static class DevelopmentDataSeeder
 {
     public static async Task SeedAsync(
         BsmsDbContext dbContext,
+        UserManager<Employee> userManager,
+        RoleManager<IdentityRole<Guid>> roleManager,
+        IConfiguration configuration,
         ILogger logger,
         CancellationToken cancellationToken = default)
     {
@@ -42,6 +47,75 @@ public static class DevelopmentDataSeeder
                 "Development table {TableNumber} PublicCode: {PublicCode}",
                 table.Number,
                 table.PublicCode);
+        }
+
+        await SeedEmployeesAsync(userManager, roleManager, configuration, logger);
+    }
+
+    private static async Task SeedEmployeesAsync(
+        UserManager<Employee> userManager,
+        RoleManager<IdentityRole<Guid>> roleManager,
+        IConfiguration configuration,
+        ILogger logger)
+    {
+        foreach (var role in new[] { EmployeeRoles.Waiter, EmployeeRoles.Manager })
+        {
+            if (!await roleManager.RoleExistsAsync(role))
+            {
+                EnsureSucceeded(await roleManager.CreateAsync(new IdentityRole<Guid>(role)), $"Creating role '{role}'");
+            }
+        }
+
+        var defaultPassword = configuration["Seed:DefaultPassword"];
+        if (string.IsNullOrWhiteSpace(defaultPassword))
+        {
+            logger.LogWarning(
+                "Development employee accounts were not created. Set Seed:DefaultPassword with dotnet user-secrets.");
+            return;
+        }
+
+        var employees = new[]
+        {
+            (UserName: "manager@bsms.local", DisplayName: "Development Manager", Role: EmployeeRoles.Manager),
+            (UserName: "waiter1@bsms.local", DisplayName: "Development Waiter 1", Role: EmployeeRoles.Waiter),
+            (UserName: "waiter2@bsms.local", DisplayName: "Development Waiter 2", Role: EmployeeRoles.Waiter),
+            (UserName: "waiter3@bsms.local", DisplayName: "Development Waiter 3", Role: EmployeeRoles.Waiter)
+        };
+
+        foreach (var seed in employees)
+        {
+            var employee = await userManager.FindByNameAsync(seed.UserName);
+            if (employee is null)
+            {
+                employee = new Employee
+                {
+                    UserName = seed.UserName,
+                    Email = seed.UserName,
+                    EmailConfirmed = true,
+                    LockoutEnabled = true,
+                    DisplayName = seed.DisplayName,
+                    IsActive = true
+                };
+                EnsureSucceeded(
+                    await userManager.CreateAsync(employee, defaultPassword),
+                    $"Creating development account '{seed.UserName}'");
+            }
+
+            if (!await userManager.IsInRoleAsync(employee, seed.Role))
+            {
+                EnsureSucceeded(
+                    await userManager.AddToRoleAsync(employee, seed.Role),
+                    $"Assigning role '{seed.Role}' to development account '{seed.UserName}'");
+            }
+        }
+    }
+
+    private static void EnsureSucceeded(IdentityResult result, string operation)
+    {
+        if (!result.Succeeded)
+        {
+            throw new InvalidOperationException(
+                $"{operation} failed: {string.Join("; ", result.Errors.Select(error => error.Description))}");
         }
     }
 

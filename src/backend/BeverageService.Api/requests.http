@@ -1,9 +1,24 @@
 @baseUrl = http://localhost:5088
+@employeeToken = paste-accessToken-from-login-response
 @tableCode = replace-with-a-table-PublicCode
 @accessToken = paste-accessToken-from-access-response
 @sessionToken = paste-session-token-from-order-response
 @orderKey = 5e1f4ee9-27ce-4278-9dd4-4fdb645fe3e6
 @drinkId = replace-with-a-drink-id-from-menu
+
+### Log in as a development employee
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "userName": "manager@bsms.local",
+  "password": "replace-with-Seed:DefaultPassword"
+}
+
+### Read the authenticated employee
+GET {{baseUrl}}/api/auth/me
+Authorization: Bearer {{employeeToken}}
+Accept: application/json
 
 ### Request a guest access token
 POST {{baseUrl}}/api/guest/access

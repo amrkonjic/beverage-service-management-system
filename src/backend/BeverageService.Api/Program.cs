@@ -1,6 +1,9 @@
 using BeverageService.Infrastructure.Persistence;
+using BeverageService.Infrastructure.Identity;
 using BeverageService.Api.Services;
+using System.IdentityModel.Tokens.Jwt;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -38,16 +41,43 @@ builder.Services.AddOptions<GuestTokenOptions>()
         "Guest:SessionTokenHours must be greater than zero.")
     .ValidateOnStart();
 
+builder.Services.AddSingleton<
+    IValidateOptions<EmployeeTokenOptions>,
+    EmployeeTokenOptionsValidator>();
+builder.Services.AddOptions<EmployeeTokenOptions>()
+    .BindConfiguration(EmployeeTokenOptions.SectionName)
+    .Validate(
+        options => Encoding.UTF8.GetByteCount(options.SigningKey ?? string.Empty) >= 32,
+        "Employee:SigningKey must contain at least 32 UTF-8 bytes. Set it with dotnet user-secrets.")
+    .Validate(
+        options => options.TokenHours > 0,
+        "Employee:TokenHours must be greater than zero.")
+    .ValidateOnStart();
+
+builder.Services
+    .AddIdentityCore<Employee>(options =>
+    {
+        options.Lockout.AllowedForNewUsers = true;
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+    })
+    .AddRoles<IdentityRole<Guid>>()
+    .AddEntityFrameworkStores<BsmsDbContext>()
+    .AddSignInManager();
+
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<GuestTokenService>();
+builder.Services.AddSingleton<EmployeeTokenService>();
 builder.Services.AddScoped<GuestOrderingService>();
+builder.Services.AddScoped<EmployeeAuthenticationService>();
 builder.Services
     .AddAuthentication(options =>
     {
         options.DefaultAuthenticateScheme = GuestTokenService.AuthenticationScheme;
         options.DefaultChallengeScheme = GuestTokenService.AuthenticationScheme;
     })
-    .AddJwtBearer(GuestTokenService.AuthenticationScheme, _ => { });
+    .AddJwtBearer(GuestTokenService.AuthenticationScheme, _ => { })
+    .AddJwtBearer(EmployeeTokenService.AuthenticationScheme, _ => { });
 builder.Services.AddOptions<JwtBearerOptions>(GuestTokenService.AuthenticationScheme)
     .Configure<IOptions<GuestTokenOptions>>((jwtOptions, guestOptions) =>
     {
@@ -66,6 +96,36 @@ builder.Services.AddOptions<JwtBearerOptions>(GuestTokenService.AuthenticationSc
             ClockSkew = TimeSpan.FromSeconds(30)
         };
     });
+builder.Services
+    .AddOptions<JwtBearerOptions>(EmployeeTokenService.AuthenticationScheme)
+    .Configure<IOptions<EmployeeTokenOptions>, TimeProvider>(
+        (jwtOptions, employeeOptions, timeProvider) =>
+        {
+            jwtOptions.MapInboundClaims = false;
+            jwtOptions.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKey = new SymmetricSecurityKey(
+                    Encoding.UTF8.GetBytes(employeeOptions.Value.SigningKey)),
+                ValidateIssuer = true,
+                ValidIssuer = EmployeeTokenService.Issuer,
+                ValidateAudience = true,
+                ValidAudience = EmployeeTokenService.Audience,
+                ValidateLifetime = true,
+                RequireExpirationTime = true,
+                ClockSkew = TimeSpan.FromSeconds(30),
+                NameClaimType = JwtRegisteredClaimNames.Name,
+                RoleClaimType = EmployeeTokenService.RoleClaim,
+                LifetimeValidator = (notBefore, expires, _, validationParameters) =>
+                {
+                    var now = timeProvider.GetUtcNow();
+                    var clockSkew = validationParameters.ClockSkew;
+                    return (!validationParameters.RequireExpirationTime || expires.HasValue)
+                        && (!notBefore.HasValue || notBefore.Value <= now.Add(clockSkew))
+                        && (!expires.HasValue || expires.Value >= now.Subtract(clockSkew));
+                }
+            };
+        });
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy(GuestTokenService.AuthorizationPolicy, policy =>
@@ -73,6 +133,12 @@ builder.Services.AddAuthorization(options =>
         policy.AddAuthenticationSchemes(GuestTokenService.AuthenticationScheme);
         policy.RequireAuthenticatedUser();
         policy.RequireClaim(GuestTokenService.TableIdClaim);
+    });
+    options.AddPolicy(EmployeeTokenService.StaffAuthorizationPolicy, policy =>
+    {
+        policy.AddAuthenticationSchemes(EmployeeTokenService.AuthenticationScheme);
+        policy.RequireAuthenticatedUser();
+        policy.RequireRole(EmployeeRoles.Waiter, EmployeeRoles.Manager);
     });
 });
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
@@ -95,7 +161,12 @@ if (app.Environment.IsDevelopment())
     await dbContext.Database.MigrateAsync();
     var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>()
         .CreateLogger(nameof(DevelopmentDataSeeder));
-    await DevelopmentDataSeeder.SeedAsync(dbContext, logger);
+    await DevelopmentDataSeeder.SeedAsync(
+        dbContext,
+        scope.ServiceProvider.GetRequiredService<UserManager<Employee>>(),
+        scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>(),
+        builder.Configuration,
+        logger);
 }
 
 app.UseAuthentication();
