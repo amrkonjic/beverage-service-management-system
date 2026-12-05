@@ -73,6 +73,8 @@ builder.Services.AddScoped<AuditTrailWriter>();
 builder.Services.AddScoped<GuestOrderingService>();
 builder.Services.AddScoped<EmployeeAuthenticationService>();
 builder.Services.AddScoped<WaiterWorkflowService>();
+builder.Services.AddScoped<ManagerInterventionService>();
+builder.Services.AddScoped<SessionWorkflowService>();
 builder.Services
     .AddAuthentication(options =>
     {
@@ -148,6 +150,12 @@ builder.Services.AddAuthorization(options =>
         policy.AddAuthenticationSchemes(EmployeeTokenService.AuthenticationScheme);
         policy.RequireAuthenticatedUser();
         policy.RequireRole(EmployeeRoles.Waiter);
+    });
+    options.AddPolicy(ManagerInterventionService.AuthorizationPolicy, policy =>
+    {
+        policy.AddAuthenticationSchemes(EmployeeTokenService.AuthenticationScheme);
+        policy.RequireAuthenticatedUser();
+        policy.RequireRole(EmployeeRoles.Manager);
     });
 });
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi

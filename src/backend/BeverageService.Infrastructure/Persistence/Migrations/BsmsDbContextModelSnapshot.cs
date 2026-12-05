@@ -67,7 +67,8 @@ namespace BeverageService.Infrastructure.Persistence.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("InterventionResolutionNote")
-                        .HasColumnType("text");
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<DateTimeOffset?>("InterventionResolvedAt")
                         .HasColumnType("timestamp with time zone");

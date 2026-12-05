@@ -84,6 +84,46 @@ public class OrderTests
         Assert.Equal("Guest reported an issue.", order.InterventionResolutionNote);
     }
 
+    [Fact]
+    public void ResolvingInterventionTrimsTheNote()
+    {
+        var order = CreateClaimedOrder();
+        order.MarkDelivered(DeliveryOutcome.WithIssue);
+
+        order.ResolveIntervention(Guid.NewGuid(), "  Resolved by manager.  ");
+
+        Assert.Equal("Resolved by manager.", order.InterventionResolutionNote);
+    }
+
+    [Fact]
+    public void ResolvingInterventionRejectsANoteLongerThanTheMaximum()
+    {
+        var order = CreateClaimedOrder();
+        order.MarkDelivered(DeliveryOutcome.WithIssue);
+        var note = new string('x', Order.MaximumInterventionResolutionNoteLength + 1);
+
+        var exception = Assert.Throws<ArgumentException>(
+            () => order.ResolveIntervention(Guid.NewGuid(), note));
+
+        Assert.Contains(
+            Order.MaximumInterventionResolutionNoteLength.ToString(),
+            exception.Message);
+        Assert.Equal(InterventionStatus.Pending, order.InterventionStatus);
+        Assert.Null(order.InterventionResolvedAt);
+    }
+
+    [Fact]
+    public void ResolvingInterventionAcceptsANoteAtTheMaximumLength()
+    {
+        var order = CreateClaimedOrder();
+        order.MarkDelivered(DeliveryOutcome.WithIssue);
+        var note = new string('x', Order.MaximumInterventionResolutionNoteLength);
+
+        order.ResolveIntervention(Guid.NewGuid(), note);
+
+        Assert.Equal(note, order.InterventionResolutionNote);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]

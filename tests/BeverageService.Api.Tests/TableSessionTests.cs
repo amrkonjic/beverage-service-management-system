@@ -76,6 +76,27 @@ public class TableSessionTests
         Assert.Equal(TableSessionStatus.Active, session.Status);
     }
 
+    [Theory]
+    [InlineData(OrderStatus.New)]
+    [InlineData(OrderStatus.InProgress)]
+    public void SessionCannotBeClosedWhileAnOrderIsUndelivered(OrderStatus status)
+    {
+        var session = CreateSession();
+        var order = Order.Create(session.Id, "request-key", [CreateOrderItem()]);
+        if (status == OrderStatus.InProgress)
+        {
+            order.Claim(Guid.NewGuid());
+        }
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => session.Close(Guid.NewGuid(), DateTimeOffset.UtcNow, [order]));
+
+        Assert.Contains("undelivered order", exception.Message);
+        Assert.Equal(TableSessionStatus.Active, session.Status);
+        Assert.Null(session.ClosedAt);
+        Assert.Null(session.ClosedByEmployeeId);
+    }
+
     [Fact]
     public void ClosedSessionCannotBeClosedAgain()
     {

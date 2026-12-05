@@ -107,9 +107,31 @@ PostgreSQL `xmin` služi kao optimistic concurrency token za `Order`, `TableSess
 
 **Obrazloženje:** relacijska pohrana i migracije daju trajnu, verzioniranu shemu. Owned collection čuva stavke kao dio životnog ciklusa narudžbe bez zasebnog domenskog identiteta. `xmin` otkriva konkurentne izmjene redaka, dok jedinstveni indeksi provode ključne invariants čak i kad zahtjevi stignu istodobno.
 
+### 19. Identitet i životni ciklus računa zaposlenika (2026-12-04)
+Za zaposlenike se koristi ASP.NET Core Identity Core, uz zasebnu autentikacijsku shemu i JWT za zaposlenike. Ključ za potpisivanje zaposleničkih tokena mora biti različit od ključa za gostujuće tokene. Prijava primjenjuje zaključavanje nakon pet neuspjelih pokušaja tijekom 15 minuta; trajanje tokena konfigurabilno je i zadano iznosi 12 sati.
+
+Razvojni seed stvara razvojne račune voditelja i konobara samo kada je konfigurirana razvojna lozinka. Produkcijski postupak stvaranja i upravljanja računima još nije definiran i mora se odlučiti prije produkcijske uporabe.
+
+Domenski zapisi koji referenciraju zaposlenika čuvaju njegov ID kao `Guid`, bez foreign keya prema tablicama Identity. Deaktivacija računa sprječava nove prijave, ali ne opoziva već izdani JWT; on se prihvaća do isteka. Trenutačno ne postoji mehanizam za trenutačno opozivanje tokena.
+
+**Obrazloženje:** Identity preuzima pohranu vjerodajnica i zaštitu od ponavljanih neuspjelih prijava, a odvojeni ključ i shema razdvajaju povjerenje zaposlenika od gostujućeg pristupa. ID bez foreign keya čuva povijesnu atribuciju i kad se račun ukloni. Ograničenja izdavanja i opoziva tokena moraju biti jasna kako bi se prije produkcije mogao odabrati odgovarajući postupak upravljanja računima.
+
+### 20. Audit tijekova konobara i istodobna preraspodjela (2026-12-04)
+Ključne radnje C2 — slanje narudžbe, preuzimanje, isporuka te zahtjev za intervencijom — stvaraju audit zapise. Audit zapis dodaje se u isti `DbContext` i sprema se atomarno sa stanjem narudžbe/sesije; audit writer samostalno ne poziva `SaveChanges`. U C2 nije uvedena API ruta za čitanje audit povijesti; opseg, filtriranje i ovlasti takve rute moraju se zasebno definirati prije njezina dodavanja.
+
+Preraspodjela stolova ne uvodi se dok se ne definira ponašanje pri istodobnoj preraspodjeli i preuzimanju narudžbe. Implementacija mora koristiti zaključavanje redaka kako provjera dodjele i promjena odgovornosti ne bi koristile zastarjelo stanje. Točan poslovni ishod utrke i HTTP odgovor za zahtjev koji izgubi utrku moraju biti definirani i testirani prije implementacije C4.
+
+**Obrazloženje:** zajedničko spremanje sprječava audit zapis bez odgovarajuće promjene stanja. Odgođena odluka o preraspodjeli sprečava da se nejasnoća u odgovornosti pretvori u nedosljedno stanje ili neovlašteno preuzimanje.
+
+### 21. Zatvaranje sesije i neisporučene narudžbe (2026-12-05)
+Sesija se ne može zatvoriti dok ima neisporučenih narudžbi (`New` ili `InProgress`) ili neriješenih intervencija. U MVP-u nema otkazivanja narudžbe: ako gost ode, konobar isporučuje narudžbu s oznakom X, a voditelj razrješuje intervenciju obveznom napomenom prije zatvaranja sesije.
+
+**Obrazloženje:** zatvaranje potvrđuje završetak rada i naplate za sesiju; zato nijedna narudžba ne smije ostati neisporučena niti čekati odluku voditelja. Oznaka X čuva postojeće značenje uspješne isporuke uz evidentiranje problema, bez uvođenja otkazivanja.
+
 ## Open questions
 
-Za sada nema otvorenih pitanja zabilježenih u ovom dokumentu.
+- Prije C4 treba definirati točan ishod i HTTP odgovor za utrku između preuzimanja narudžbe i preraspodjele stola te ih provesti i testirati uz zaključavanje redaka.
+- Prije produkcijske uporabe treba definirati siguran postupak stvaranja i upravljanja računima zaposlenika te odlučiti treba li trenutačno opozivanje već izdanih tokena.
 
 Record new decisions here with a date and a short explanation.
 Do not silently change confirmed decisions.

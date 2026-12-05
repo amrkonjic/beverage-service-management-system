@@ -1,7 +1,10 @@
 @baseUrl = http://localhost:5088
 @employeeToken = paste-accessToken-from-login-response
+@managerToken = paste-manager-accessToken-from-login-response
 @waiterOrderId = replace-with-order-id-from-waiter-orders
+@interventionOrderId = replace-with-order-id-marked-with-an-intervention
 @waiterOrderOutcome = issue
+@sessionId = replace-with-session-id-from-waiter-tables
 @tableCode = replace-with-a-table-PublicCode
 @accessToken = paste-accessToken-from-access-response
 @sessionToken = paste-session-token-from-order-response
@@ -21,6 +24,33 @@ Content-Type: application/json
 GET {{baseUrl}}/api/auth/me
 Authorization: Bearer {{employeeToken}}
 Accept: application/json
+
+### Log in as a development manager
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "userName": "manager@bsms.local",
+  "password": "replace-with-Seed:DefaultPassword"
+}
+
+### Read unresolved manager interventions
+GET {{baseUrl}}/api/manager/interventions
+Authorization: Bearer {{managerToken}}
+Accept: application/json
+
+### Resolve an order intervention
+POST {{baseUrl}}/api/manager/orders/{{interventionOrderId}}/resolve-intervention
+Authorization: Bearer {{managerToken}}
+Content-Type: application/json
+
+{
+  "note": "The issue was reviewed and resolved."
+}
+
+### Close a table session as its assigned waiter or a manager
+POST {{baseUrl}}/api/sessions/{{sessionId}}/close
+Authorization: Bearer {{employeeToken}}
 
 ### Read orders assigned to the signed-in waiter
 GET {{baseUrl}}/api/waiter/orders

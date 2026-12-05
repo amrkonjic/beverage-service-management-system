@@ -2,6 +2,8 @@ namespace BeverageService.Domain;
 
 public class Order
 {
+    public const int MaximumInterventionResolutionNoteLength = 500;
+
     private readonly List<OrderItem> _items = [];
 
     private Order(Guid tableSessionId, string idempotencyKey)
@@ -150,6 +152,14 @@ public class Order
             throw new ArgumentException("An intervention resolution note is required.", nameof(note));
         }
 
+        var trimmedNote = note.Trim();
+        if (trimmedNote.Length > MaximumInterventionResolutionNoteLength)
+        {
+            throw new ArgumentException(
+                $"An intervention resolution note cannot exceed {MaximumInterventionResolutionNoteLength} characters.",
+                nameof(note));
+        }
+
         if (!OrderStateRules.CanResolveIntervention(Status, DeliveryOutcome, InterventionStatus))
         {
             throw new InvalidOperationException("Only a pending intervention can be resolved.");
@@ -166,6 +176,6 @@ public class Order
         InterventionStatus = Domain.InterventionStatus.Resolved;
         InterventionResolvedByManagerId = managerId;
         InterventionResolvedAt = DateTimeOffset.UtcNow;
-        InterventionResolutionNote = note.Trim();
+        InterventionResolutionNote = trimmedNote;
     }
 }

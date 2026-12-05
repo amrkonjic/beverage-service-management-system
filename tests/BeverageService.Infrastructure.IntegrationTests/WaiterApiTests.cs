@@ -126,7 +126,9 @@ public sealed class WaiterApiTests(PostgreSqlFixture fixture)
 
         var occupied = Assert.Single(tables, table => table.TableId == occupiedTable.Id);
         Assert.Equal(session.Id, occupied.ActiveSessionId);
-        Assert.Equal(session.OpenedAt, occupied.SessionOpenedAt);
+        Assert.Equal(
+            session.OpenedAt.AddTicks(-(session.OpenedAt.Ticks % 10)),
+            occupied.SessionOpenedAt);
         Assert.Equal(1, occupied.UndeliveredOrderCount);
         Assert.Equal(1, occupied.PendingInterventionCount);
 

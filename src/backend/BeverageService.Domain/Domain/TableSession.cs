@@ -50,6 +50,12 @@ public class TableSession
             }
         }
 
+        if (orders.Any(order => order.Status != OrderStatus.Delivered))
+        {
+            throw new InvalidOperationException(
+                "The table session cannot be closed while an undelivered order remains.");
+        }
+
         var hasPendingManagerIntervention = orders.Any(order =>
             OrderStateRules.CanResolveIntervention(
                 order.Status,

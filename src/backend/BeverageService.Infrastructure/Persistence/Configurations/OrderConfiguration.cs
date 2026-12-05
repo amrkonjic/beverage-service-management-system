@@ -14,6 +14,8 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
         builder.Property(order => order.Status).HasConversion<string>();
         builder.Property(order => order.DeliveryOutcome).HasConversion<string>();
         builder.Property(order => order.InterventionStatus).HasConversion<string>();
+        builder.Property(order => order.InterventionResolutionNote)
+            .HasMaxLength(Order.MaximumInterventionResolutionNoteLength);
         builder.HasIndex(order => order.TableSessionId)
             .HasDatabaseName(DatabaseIndexNames.OrderTableSessionId);
         builder.HasIndex(order => order.IdempotencyKey)

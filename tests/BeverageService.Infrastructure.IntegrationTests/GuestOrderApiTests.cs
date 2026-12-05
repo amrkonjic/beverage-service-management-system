@@ -365,6 +365,13 @@ public sealed class GuestOrderApiTests(PostgreSqlFixture fixture)
             var orders = await dbContext.Orders
                 .Where(order => order.TableSessionId == session.Id)
                 .ToArrayAsync();
+            var waiterId = Guid.NewGuid();
+            foreach (var order in orders)
+            {
+                order.Claim(waiterId);
+                order.MarkDelivered(DeliveryOutcome.WithoutIssue);
+            }
+
             session.Close(Guid.NewGuid(), closeAt, orders);
             await dbContext.SaveChangesAsync();
         }
