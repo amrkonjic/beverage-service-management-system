@@ -1,4 +1,5 @@
 using BeverageService.Domain;
+using BeverageService.Infrastructure.Auditing;
 using BeverageService.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -22,6 +23,8 @@ public sealed class BsmsDbContext : IdentityDbContext<Employee, IdentityRole<Gui
     public DbSet<Table> Tables => Set<Table>();
 
     public DbSet<ScheduleLock> ScheduleLocks => Set<ScheduleLock>();
+
+    public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

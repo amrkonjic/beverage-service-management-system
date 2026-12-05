@@ -1,5 +1,6 @@
 using BeverageService.Infrastructure.Persistence;
 using BeverageService.Infrastructure.Identity;
+using BeverageService.Infrastructure.Auditing;
 using BeverageService.Api.Services;
 using System.IdentityModel.Tokens.Jwt;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -68,8 +69,10 @@ builder.Services
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<GuestTokenService>();
 builder.Services.AddSingleton<EmployeeTokenService>();
+builder.Services.AddScoped<AuditTrailWriter>();
 builder.Services.AddScoped<GuestOrderingService>();
 builder.Services.AddScoped<EmployeeAuthenticationService>();
+builder.Services.AddScoped<WaiterWorkflowService>();
 builder.Services
     .AddAuthentication(options =>
     {
@@ -139,6 +142,12 @@ builder.Services.AddAuthorization(options =>
         policy.AddAuthenticationSchemes(EmployeeTokenService.AuthenticationScheme);
         policy.RequireAuthenticatedUser();
         policy.RequireRole(EmployeeRoles.Waiter, EmployeeRoles.Manager);
+    });
+    options.AddPolicy(WaiterWorkflowService.AuthorizationPolicy, policy =>
+    {
+        policy.AddAuthenticationSchemes(EmployeeTokenService.AuthenticationScheme);
+        policy.RequireAuthenticatedUser();
+        policy.RequireRole(EmployeeRoles.Waiter);
     });
 });
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi

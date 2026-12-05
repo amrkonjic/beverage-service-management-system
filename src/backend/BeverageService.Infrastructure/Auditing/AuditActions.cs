@@ -1,0 +1,10 @@
+namespace BeverageService.Infrastructure.Auditing;
+
+public static class AuditActions
+{
+    public const string SessionOpened = "SessionOpened";
+    public const string OrderSubmitted = "OrderSubmitted";
+    public const string OrderTaken = "OrderTaken";
+    public const string OrderDelivered = "OrderDelivered";
+    public const string InterventionRequested = "InterventionRequested";
+}

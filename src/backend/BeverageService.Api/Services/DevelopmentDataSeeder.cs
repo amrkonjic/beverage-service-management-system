@@ -50,6 +50,61 @@ public static class DevelopmentDataSeeder
         }
 
         await SeedEmployeesAsync(userManager, roleManager, configuration, logger);
+        await SeedTableAssignmentsAsync(dbContext, userManager, logger, cancellationToken);
+    }
+
+    private static async Task SeedTableAssignmentsAsync(
+        BsmsDbContext dbContext,
+        UserManager<Employee> userManager,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        var waiterNames = new[]
+        {
+            "waiter1@bsms.local",
+            "waiter2@bsms.local",
+            "waiter3@bsms.local"
+        };
+        var waiters = new Employee?[waiterNames.Length];
+        for (var index = 0; index < waiterNames.Length; index++)
+        {
+            waiters[index] = await userManager.FindByNameAsync(waiterNames[index]);
+        }
+
+        if (waiters.Any(waiter => waiter is null))
+        {
+            logger.LogWarning(
+                "Development table assignments were not created because all three seeded waiter accounts are required.");
+            return;
+        }
+
+        var tables = await dbContext.Tables
+            .Where(table => table.Number >= 1 && table.Number <= 10)
+            .OrderBy(table => table.Number)
+            .ToArrayAsync(cancellationToken);
+        var changed = false;
+        for (var index = 0; index < tables.Length; index++)
+        {
+            var table = tables[index];
+            if (table.AssignedWaiterId is not null)
+            {
+                continue;
+            }
+
+            var waiterIndex = table.Number switch
+            {
+                <= 4 => 0,
+                <= 7 => 1,
+                _ => 2
+            };
+            table.AssignTo(waiters[waiterIndex]!.Id);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
     }
 
     private static async Task SeedEmployeesAsync(

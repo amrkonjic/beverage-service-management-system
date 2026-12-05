@@ -1,5 +1,6 @@
 using BeverageService.Api.Models;
 using BeverageService.Domain;
+using BeverageService.Infrastructure.Auditing;
 using BeverageService.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -9,6 +10,7 @@ namespace BeverageService.Api.Services;
 public sealed class GuestOrderingService(
     BsmsDbContext dbContext,
     GuestTokenService tokenService,
+    AuditTrailWriter auditTrailWriter,
     TimeProvider timeProvider,
     ILogger<GuestOrderingService> logger)
 {
@@ -92,6 +94,7 @@ public sealed class GuestOrderingService(
         }
 
         dbContext.Orders.Add(order);
+        AddOrderAuditEntries(order, session, createdSession);
 
         try
         {
@@ -130,6 +133,7 @@ public sealed class GuestOrderingService(
             // The first Order was detached by ChangeTracker.Clear(); retry with a new entity instance.
             order = Order.Create(session.Id, idempotencyKey, orderItems);
             dbContext.Orders.Add(order);
+            AddOrderAuditEntries(order, session, createdSession: false);
             try
             {
                 await dbContext.SaveChangesAsync(cancellationToken);
@@ -158,6 +162,26 @@ public sealed class GuestOrderingService(
         }
 
         return CreateOrderResponse(order, session);
+    }
+
+    private void AddOrderAuditEntries(Order order, TableSession session, bool createdSession)
+    {
+        if (createdSession)
+        {
+            auditTrailWriter.Add(
+                actorEmployeeId: null,
+                entityType: nameof(TableSession),
+                entityId: session.Id,
+                tableId: session.TableId,
+                action: AuditActions.SessionOpened);
+        }
+
+        auditTrailWriter.Add(
+            actorEmployeeId: null,
+            entityType: nameof(Order),
+            entityId: order.Id,
+            tableId: session.TableId,
+            action: AuditActions.OrderSubmitted);
     }
 
     private async Task<IReadOnlyCollection<OrderItem>> CreateOrderItemsAsync(

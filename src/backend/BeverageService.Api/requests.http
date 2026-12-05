@@ -1,17 +1,19 @@
 @baseUrl = http://localhost:5088
 @employeeToken = paste-accessToken-from-login-response
+@waiterOrderId = replace-with-order-id-from-waiter-orders
+@waiterOrderOutcome = issue
 @tableCode = replace-with-a-table-PublicCode
 @accessToken = paste-accessToken-from-access-response
 @sessionToken = paste-session-token-from-order-response
 @orderKey = 5e1f4ee9-27ce-4278-9dd4-4fdb645fe3e6
 @drinkId = replace-with-a-drink-id-from-menu
 
-### Log in as a development employee
+### Log in as a development waiter
 POST {{baseUrl}}/api/auth/login
 Content-Type: application/json
 
 {
-  "userName": "manager@bsms.local",
+  "userName": "waiter1@bsms.local",
   "password": "replace-with-Seed:DefaultPassword"
 }
 
@@ -19,6 +21,29 @@ Content-Type: application/json
 GET {{baseUrl}}/api/auth/me
 Authorization: Bearer {{employeeToken}}
 Accept: application/json
+
+### Read orders assigned to the signed-in waiter
+GET {{baseUrl}}/api/waiter/orders
+Authorization: Bearer {{employeeToken}}
+Accept: application/json
+
+### Read tables assigned to the signed-in waiter
+GET {{baseUrl}}/api/waiter/tables
+Authorization: Bearer {{employeeToken}}
+Accept: application/json
+
+### Take an incoming order
+POST {{baseUrl}}/api/waiter/orders/{{waiterOrderId}}/take
+Authorization: Bearer {{employeeToken}}
+
+### Deliver an order with an intervention requested (X)
+POST {{baseUrl}}/api/waiter/orders/{{waiterOrderId}}/deliver
+Authorization: Bearer {{employeeToken}}
+Content-Type: application/json
+
+{
+  "outcome": "{{waiterOrderOutcome}}"
+}
 
 ### Request a guest access token
 POST {{baseUrl}}/api/guest/access

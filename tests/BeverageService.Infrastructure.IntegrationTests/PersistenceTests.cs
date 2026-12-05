@@ -179,6 +179,25 @@ public sealed class PersistenceTests
     }
 
     [Fact]
+    public async Task AuditMigrationCreatesEntityAndOccurrenceTimeIndexes()
+    {
+        await using var dbContext = _fixture.CreateDbContext();
+        var indexNames = await dbContext.Database
+            .SqlQueryRaw<string>(
+                """
+                SELECT "indexname" AS "Value"
+                FROM pg_indexes
+                WHERE "schemaname" = 'public'
+                    AND "tablename" = 'AuditEntries'
+                ORDER BY "indexname"
+                """)
+            .ToArrayAsync();
+
+        Assert.Contains(DatabaseIndexNames.AuditEntryEntity, indexNames);
+        Assert.Contains(DatabaseIndexNames.AuditEntryOccurredAt, indexNames);
+    }
+
+    [Fact]
     public async Task OnlyOneActiveSessionPerTableIsAllowedAndCanBeReopenedAfterClose()
     {
         var table = Table.Create(NextTableNumber());

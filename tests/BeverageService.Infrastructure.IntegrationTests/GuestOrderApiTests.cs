@@ -6,6 +6,7 @@ using System.Text.Json;
 using BeverageService.Api.Models;
 using BeverageService.Api.Services;
 using BeverageService.Domain;
+using BeverageService.Infrastructure.Auditing;
 using BeverageService.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -27,11 +28,12 @@ public sealed class GuestOrderApiTests(PostgreSqlFixture fixture)
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
         var preOrderToken = await GetAccessTokenAsync(client, table.PublicCode);
+        var firstIdempotencyKey = NewKey();
 
         var firstResponse = await PostOrderAsync(
             client,
             preOrderToken,
-            NewKey(),
+            firstIdempotencyKey,
             [new { drinkId = drink.Id, quantity = 1 }]);
 
         Assert.Equal(HttpStatusCode.Created, firstResponse.StatusCode);
@@ -54,6 +56,65 @@ public sealed class GuestOrderApiTests(PostgreSqlFixture fixture)
         Assert.Equal(1, await dbContext.TableSessions.CountAsync(
             session => session.TableId == table.Id
                 && session.Status == TableSessionStatus.Active));
+        Assert.Equal(1, await dbContext.AuditEntries.CountAsync(entry =>
+            entry.TableId == table.Id && entry.Action == AuditActions.SessionOpened));
+        Assert.Equal(2, await dbContext.AuditEntries.CountAsync(entry =>
+            entry.TableId == table.Id && entry.Action == AuditActions.OrderSubmitted));
+
+        var repeatResponse = await PostOrderAsync(
+            client,
+            preOrderToken,
+            firstIdempotencyKey,
+            [new { drinkId = drink.Id, quantity = 1 }]);
+        Assert.Equal(HttpStatusCode.OK, repeatResponse.StatusCode);
+        await using var verifyContext = fixture.CreateDbContext();
+        Assert.Equal(1, await verifyContext.AuditEntries.CountAsync(entry =>
+            entry.TableId == table.Id && entry.Action == AuditActions.SessionOpened));
+        Assert.Equal(2, await verifyContext.AuditEntries.CountAsync(entry =>
+            entry.TableId == table.Id && entry.Action == AuditActions.OrderSubmitted));
+    }
+
+    [Fact]
+    public async Task FirstGuestOrderWritesOneSessionAndOrderAuditAndIdempotentRepeatAddsNone()
+    {
+        var table = Table.Create(NextTableNumber());
+        var drink = Drink.Create("Water", 2.25m);
+        await SaveAsync(table, drink);
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var token = await GetAccessTokenAsync(client, table.PublicCode);
+        var key = NewKey();
+
+        var firstResponse = await PostOrderAsync(
+            client,
+            token,
+            key,
+            [new { drinkId = drink.Id, quantity = 1 }]);
+        Assert.Equal(HttpStatusCode.Created, firstResponse.StatusCode);
+        var firstOrder = await ReadOrderAsync(firstResponse);
+
+        await using (var firstContext = fixture.CreateDbContext())
+        {
+            Assert.Equal(1, await firstContext.AuditEntries.CountAsync(entry =>
+                entry.TableId == table.Id && entry.Action == AuditActions.SessionOpened));
+            Assert.Equal(1, await firstContext.AuditEntries.CountAsync(entry =>
+                entry.TableId == table.Id && entry.Action == AuditActions.OrderSubmitted));
+        }
+
+        var repeatedResponse = await PostOrderAsync(
+            client,
+            token,
+            key,
+            [new { drinkId = drink.Id, quantity = 1 }]);
+        Assert.Equal(HttpStatusCode.OK, repeatedResponse.StatusCode);
+        var repeatedOrder = await ReadOrderAsync(repeatedResponse);
+        Assert.Equal(firstOrder.OrderId, repeatedOrder.OrderId);
+
+        await using var verifyContext = fixture.CreateDbContext();
+        Assert.Equal(1, await verifyContext.AuditEntries.CountAsync(entry =>
+            entry.TableId == table.Id && entry.Action == AuditActions.SessionOpened));
+        Assert.Equal(1, await verifyContext.AuditEntries.CountAsync(entry =>
+            entry.TableId == table.Id && entry.Action == AuditActions.OrderSubmitted));
     }
 
     [Fact]
@@ -96,6 +157,10 @@ public sealed class GuestOrderApiTests(PostgreSqlFixture fixture)
             Assert.Equal(1, await dbContext.TableSessions.CountAsync(
                 session => session.TableId == table.Id
                     && session.Status == TableSessionStatus.Active));
+            Assert.Equal(1, await dbContext.AuditEntries.CountAsync(entry =>
+                entry.TableId == table.Id && entry.Action == AuditActions.SessionOpened));
+            Assert.Equal(5, await dbContext.AuditEntries.CountAsync(entry =>
+                entry.TableId == table.Id && entry.Action == AuditActions.OrderSubmitted));
         }
         finally
         {
@@ -254,6 +319,8 @@ public sealed class GuestOrderApiTests(PostgreSqlFixture fixture)
             Assert.False(await verifyInvalidContext.TableSessions.AnyAsync(
                 session => session.TableId == table.Id));
             Assert.Equal(existingOrderCount, await verifyInvalidContext.Orders.CountAsync());
+            Assert.False(await verifyInvalidContext.AuditEntries.AnyAsync(
+                entry => entry.TableId == table.Id));
         }
 
         var priceSpoofResponse = await PostOrderAsync(
@@ -411,6 +478,7 @@ public sealed class GuestOrderApiTests(PostgreSqlFixture fixture)
             var service = new GuestOrderingService(
                 dbContext,
                 tokenService,
+                new AuditTrailWriter(dbContext, clock),
                 clock,
                 NullLogger<GuestOrderingService>.Instance);
             var access = new GuestTokenAccess(

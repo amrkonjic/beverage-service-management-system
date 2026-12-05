@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using BeverageService.Api.Models;
 using BeverageService.Api.Services;
 using BeverageService.Domain;
+using BeverageService.Infrastructure.Auditing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -221,9 +222,11 @@ public sealed class GuestOrderingServiceTests
 
     private GuestOrderingService CreateService()
     {
+        var dbContext = _fixture.CreateDbContext();
         return new GuestOrderingService(
-            _fixture.CreateDbContext(),
+            dbContext,
             _tokenService,
+            new AuditTrailWriter(dbContext, _clock),
             _clock,
             NullLogger<GuestOrderingService>.Instance);
     }
