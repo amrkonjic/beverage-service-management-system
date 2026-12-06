@@ -128,6 +128,17 @@ Sesija se ne može zatvoriti dok ima neisporučenih narudžbi (`New` ili `InProg
 
 **Obrazloženje:** zatvaranje potvrđuje završetak rada i naplate za sesiju; zato nijedna narudžba ne smije ostati neisporučena niti čekati odluku voditelja. Oznaka X čuva postojeće značenje uspješne isporuke uz evidentiranje problema, bez uvođenja otkazivanja.
 
+### 22. SignalR obavijesti zaposlenicima (2026-12-06)
+SignalR hub `/hubs/staff` dostupan je samo autentificiranim zaposlenicima. Server šalje događaj `changed` s jednim argumentom `{ type }`: `orderSubmitted` za novu narudžbu gosta, a `changed` za ostale promjene. Poruka ne sadrži podatke o narudžbi, stolu ni sesiji; SignalR nije pohrana ni izvor istine.
+
+Obavijest se šalje tek nakon uspješnog spremanja odnosno commita promjene. Nova narudžba obavještava voditelje i konobara zaduženog za stol, ako postoji. Preuzimanje, isporuka, razrješenje intervencije i zatvaranje sesije obavještavaju voditelje i konobara zaduženog za stol. Dodjela ili preraspodjela obavještava voditelje te konobare iz stare i nove dodjele zahvaćenih stolova. Zaključavanje rasporeda obavještava samo voditelje. Gosti se ne spajaju na hub.
+
+Voditelji se ciljaju grupom `managers`, a konobari prema ID-u zaposlenika. Preglednik šalje zaposlenički JWT kroz query parametar `access_token` samo za putanju huba jer pri WebSocket spajanju ne može postaviti `Authorization` zaglavlje. Nakon spajanja ili ponovnog spajanja klijent ponovno dohvaća trenutačno stanje putem postojećih REST ruta.
+
+Prihvaćena ograničenja: obavijesti se mogu izgubiti, pa klijent mora ponovno dohvatiti stanje; istek JWT-a ne prekida automatski već uspostavljenu vezu; implementacija podržava jednu instancu poslužitelja i nema backplane. Token u URL-u može se pojaviti u zapisnicima, stoga se query string ne zapisuje u logove.
+
+**Obrazloženje:** kratka obavijest potiče osvježavanje već autoriziranog REST stanja bez dupliciranja podataka ili zaobilaženja pravila vidljivosti. Spremanje prije slanja čuva bazu kao izvor istine i omogućuje klijentu da odmah nakon primitka dohvati novo stanje.
+
 ## Open questions
 
 - Prije C4 treba definirati točan ishod i HTTP odgovor za utrku između preuzimanja narudžbe i preraspodjele stola te ih provesti i testirati uz zaključavanje redaka.

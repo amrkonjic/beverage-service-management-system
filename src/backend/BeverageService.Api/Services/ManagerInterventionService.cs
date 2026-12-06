@@ -8,7 +8,9 @@ namespace BeverageService.Api.Services;
 
 public sealed class ManagerInterventionService(
     BsmsDbContext dbContext,
-    AuditTrailWriter auditTrailWriter)
+    AuditTrailWriter auditTrailWriter,
+    ILogger<ManagerInterventionService> logger,
+    IStaffNotifier staffNotifier)
 {
     public const string AuthorizationPolicy = "Manager";
 
@@ -104,6 +106,10 @@ public sealed class ManagerInterventionService(
             .Where(session => session.Id == order.TableSessionId)
             .Select(session => session.TableId)
             .SingleAsync(cancellationToken);
+        var assignedWaiterId = await dbContext.Tables
+            .Where(table => table.Id == tableId)
+            .Select(table => table.AssignedWaiterId)
+            .SingleAsync(cancellationToken);
 
         try
         {
@@ -134,6 +140,7 @@ public sealed class ManagerInterventionService(
             throw WorkflowRequestException.Conflict(RefreshOrderMessage);
         }
 
+        await staffNotifier.NotifySafelyAsync(logger, "changed", [assignedWaiterId]);
         return new ManagerInterventionActionResponse(
             order.Id,
             order.InterventionStatus.ToString(),

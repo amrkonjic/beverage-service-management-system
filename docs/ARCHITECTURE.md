@@ -20,3 +20,11 @@ The request locks the authoritative row before reading the state used for its de
 - A guest submitting into an existing session obtains `FOR SHARE` on that session and rechecks that it remains active. This also applies when retrying after a concurrent first-session insert.
 
 Each operation locks only one row type: a table or a session. The lock order prevents the take/reassignment and guest-order/session-close races; ascending ID order avoids deadlocks when requests need multiple table locks. `xmin` remains an additional optimistic concurrency check when saving.
+
+## Staff real-time notifications
+
+The SignalR hub is available at `/hubs/staff` to authenticated employees only. It sends the `changed` event with one `{ type }` argument: `orderSubmitted` for a new guest order, and `changed` for other staff workflow changes. Notifications contain no order or table data. The API sends them only after the database save or transaction commit succeeds; SignalR is not persistent storage and the database remains the source of truth.
+
+Managers join the `managers` group when they connect. Waiters are addressed by their employee ID, so each client must continue to use its existing authorized REST endpoints to reload state. Guest orders notify the waiter assigned to the table, if any, and managers; taking or delivering an order, resolving an intervention, and closing a session notify the assigned waiter and managers; table assignment or reassignment notifies the old and new waiters and managers; schedule locking notifies managers only.
+
+After connecting or reconnecting, clients must fetch current state again because notifications can be missed while disconnected. A browser cannot set the `Authorization` header during a WebSocket handshake, so the employee JWT is accepted in the `access_token` query parameter only on `/hubs/staff`. URLs can appear in server logs; do not log query strings. An established connection is not revalidated when its JWT expires. This implementation supports one server instance; without a backplane, other instances will not receive its notifications.

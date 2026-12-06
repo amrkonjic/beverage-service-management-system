@@ -10,7 +10,9 @@ namespace BeverageService.Api.Services;
 public sealed class WaiterWorkflowService(
     BsmsDbContext dbContext,
     AuditTrailWriter auditTrailWriter,
-    RowLocks rowLocks)
+    RowLocks rowLocks,
+    ILogger<WaiterWorkflowService> logger,
+    IStaffNotifier staffNotifier)
 {
     public const string AuthorizationPolicy = "Waiter";
 
@@ -190,6 +192,10 @@ public sealed class WaiterWorkflowService(
             }
 
             await transaction.CommitAsync(cancellationToken);
+            await staffNotifier.NotifySafelyAsync(
+                logger,
+                "changed",
+                [table.AssignedWaiterId]);
             return new WaiterOrderActionResponse(
                 order.Id,
                 nameof(OrderStatus.InProgress),
@@ -238,6 +244,10 @@ public sealed class WaiterWorkflowService(
         }
 
         var tableId = await GetTableIdAsync(order.TableSessionId, cancellationToken);
+        var assignedWaiterId = await dbContext.Tables
+            .Where(table => table.Id == tableId)
+            .Select(table => table.AssignedWaiterId)
+            .SingleAsync(cancellationToken);
         try
         {
             order.MarkDelivered(deliveryOutcome);
@@ -266,6 +276,7 @@ public sealed class WaiterWorkflowService(
         }
 
         await SaveOrderChangeAsync(cancellationToken);
+        await staffNotifier.NotifySafelyAsync(logger, "changed", [assignedWaiterId]);
         return new WaiterOrderActionResponse(
             order.Id,
             nameof(OrderStatus.Delivered),

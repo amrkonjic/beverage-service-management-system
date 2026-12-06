@@ -11,7 +11,9 @@ public sealed class ManagerOperationsService(
     BsmsDbContext dbContext,
     AuditTrailWriter auditTrailWriter,
     TimeProvider timeProvider,
-    RowLocks rowLocks)
+    RowLocks rowLocks,
+    ILogger<ManagerOperationsService> logger,
+    IStaffNotifier staffNotifier)
 {
     private const string RefreshScheduleMessage =
         "The schedule changed while you were acting. Refresh the view and try again.";
@@ -177,6 +179,10 @@ public sealed class ManagerOperationsService(
         }
 
         var transferredCounts = tables.ToDictionary(table => table.Id, _ => 0);
+        var affectedWaiterIds = tables
+            .Select(table => table.AssignedWaiterId)
+            .Append(request.WaiterId)
+            .ToArray();
 
             foreach (var table in tables)
             {
@@ -247,6 +253,7 @@ public sealed class ManagerOperationsService(
 
             await dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            await staffNotifier.NotifySafelyAsync(logger, "changed", affectedWaiterIds);
 
             return tables
                 .OrderBy(table => table.Number)
@@ -311,6 +318,7 @@ public sealed class ManagerOperationsService(
             tableId: null,
             AuditActions.ScheduleLocked);
         await dbContext.SaveChangesAsync(cancellationToken);
+        await staffNotifier.NotifySafelyAsync(logger, "changed", []);
 
         return new ManagerScheduleLockResponse(
             scheduleLock.Id,

@@ -13,7 +13,8 @@ public sealed class GuestOrderingService(
     AuditTrailWriter auditTrailWriter,
     TimeProvider timeProvider,
     ILogger<GuestOrderingService> logger,
-    RowLocks rowLocks)
+    RowLocks rowLocks,
+    IStaffNotifier staffNotifier)
 {
     private const int MaximumQuantityPerDrink = 20;
 
@@ -138,7 +139,14 @@ public sealed class GuestOrderingService(
                     cancellationToken);
             }
 
+            var assignedWaiterId = await GetAssignedWaiterIdAsync(
+                access.TableId,
+                cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            await staffNotifier.NotifySafelyAsync(
+                logger,
+                "orderSubmitted",
+                [assignedWaiterId]);
             return CreateOrderResponse(order, session);
         }
         catch (PostgresException exception) when (RowLocks.IsLockTimeout(exception))
@@ -210,8 +218,25 @@ public sealed class GuestOrderingService(
                 "The order could not be saved because the table changed concurrently. Please try again.");
         }
 
+        var assignedWaiterId = await GetAssignedWaiterIdAsync(
+            access.TableId,
+            cancellationToken);
         await retryTransaction.CommitAsync(cancellationToken);
+        await staffNotifier.NotifySafelyAsync(
+            logger,
+            "orderSubmitted",
+            [assignedWaiterId]);
         return CreateOrderResponse(order, session);
+    }
+
+    private Task<Guid?> GetAssignedWaiterIdAsync(
+        Guid tableId,
+        CancellationToken cancellationToken)
+    {
+        return dbContext.Tables
+            .Where(table => table.Id == tableId)
+            .Select(table => table.AssignedWaiterId)
+            .SingleAsync(cancellationToken);
     }
 
     private void AddOrderAuditEntries(Order order, TableSession session, bool createdSession)

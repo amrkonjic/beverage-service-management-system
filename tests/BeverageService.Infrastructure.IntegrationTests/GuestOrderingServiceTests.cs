@@ -230,7 +230,8 @@ public sealed class GuestOrderingServiceTests
             new AuditTrailWriter(dbContext, _clock),
             _clock,
             NullLogger<GuestOrderingService>.Instance,
-            new RowLocks(dbContext, Options.Create(new RowLockOptions())));
+            new RowLocks(dbContext, Options.Create(new RowLockOptions())),
+            new NoOpStaffNotifier());
     }
 
     private async Task<GuestOrderSubmission> SubmitWithNewContextAsync(

@@ -11,7 +11,9 @@ public sealed class SessionWorkflowService(
     BsmsDbContext dbContext,
     AuditTrailWriter auditTrailWriter,
     TimeProvider timeProvider,
-    RowLocks rowLocks)
+    RowLocks rowLocks,
+    ILogger<SessionWorkflowService> logger,
+    IStaffNotifier staffNotifier)
 {
     private const string RefreshSessionMessage =
         "The table session changed while you were acting. Refresh the table list and try again.";
@@ -79,6 +81,10 @@ public sealed class SessionWorkflowService(
             }
 
             await transaction.CommitAsync(cancellationToken);
+            await staffNotifier.NotifySafelyAsync(
+                logger,
+                "changed",
+                [table.AssignedWaiterId]);
 
             return new CloseSessionResponse(
                 session.Id,

@@ -13,6 +13,7 @@ namespace BeverageService.Infrastructure.IntegrationTests;
 public sealed class GuestApiFactory : WebApplicationFactory<Program>
 {
     private readonly string _connectionString;
+    private readonly Action<IServiceCollection>? _configureTestServices;
 
     public GuestApiFactory(
         string connectionString,
@@ -20,9 +21,11 @@ public sealed class GuestApiFactory : WebApplicationFactory<Program>
         DateTimeOffset? initialTime = null,
         string? employeeSigningKey = null,
         int employeeTokenHours = 12,
-        int lockTimeoutMilliseconds = 5_000)
+        int lockTimeoutMilliseconds = 5_000,
+        Action<IServiceCollection>? configureTestServices = null)
     {
         _connectionString = connectionString;
+        _configureTestServices = configureTestServices;
         SigningKey = signingKey ?? Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         EmployeeSigningKey = employeeSigningKey
             ?? Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
@@ -64,6 +67,7 @@ public sealed class GuestApiFactory : WebApplicationFactory<Program>
         {
             services.RemoveAll<TimeProvider>();
             services.AddSingleton<TimeProvider>(Clock);
+            _configureTestServices?.Invoke(services);
         });
     }
 }

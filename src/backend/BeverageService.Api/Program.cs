@@ -2,8 +2,10 @@ using BeverageService.Infrastructure.Persistence;
 using BeverageService.Infrastructure.Identity;
 using BeverageService.Infrastructure.Auditing;
 using BeverageService.Api.Services;
+using BeverageService.Api.Hubs;
 using System.IdentityModel.Tokens.Jwt;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -16,6 +18,8 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 builder.Services.AddProblemDetails();
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<IUserIdProvider, EmployeeUserIdProvider>();
 builder.Services.AddDbContext<BsmsDbContext>((serviceProvider, options) =>
 {
     var connectionString = serviceProvider
@@ -83,6 +87,7 @@ builder.Services.AddScoped<WaiterWorkflowService>();
 builder.Services.AddScoped<ManagerInterventionService>();
 builder.Services.AddScoped<ManagerOperationsService>();
 builder.Services.AddScoped<SessionWorkflowService>();
+builder.Services.AddScoped<IStaffNotifier, StaffNotifier>();
 builder.Services
     .AddAuthentication(options =>
     {
@@ -115,6 +120,19 @@ builder.Services
         (jwtOptions, employeeOptions, timeProvider) =>
         {
             jwtOptions.MapInboundClaims = false;
+            jwtOptions.Events = new JwtBearerEvents
+            {
+                OnMessageReceived = context =>
+                {
+                    if (context.Request.Path.StartsWithSegments("/hubs/staff")
+                        && context.Request.Query.TryGetValue("access_token", out var accessToken))
+                    {
+                        context.Token = accessToken.ToString();
+                    }
+
+                    return Task.CompletedTask;
+                }
+            };
             jwtOptions.TokenValidationParameters = new TokenValidationParameters
             {
                 ValidateIssuerSigningKey = true,
@@ -198,6 +216,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<StaffHub>("/hubs/staff");
 
 app.Run();
 
