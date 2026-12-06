@@ -3,6 +3,7 @@ using BeverageService.Api.Models;
 using BeverageService.Api.Services;
 using BeverageService.Domain;
 using BeverageService.Infrastructure.Auditing;
+using BeverageService.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -228,7 +229,8 @@ public sealed class GuestOrderingServiceTests
             _tokenService,
             new AuditTrailWriter(dbContext, _clock),
             _clock,
-            NullLogger<GuestOrderingService>.Instance);
+            NullLogger<GuestOrderingService>.Instance,
+            new RowLocks(dbContext, Options.Create(new RowLockOptions())));
     }
 
     private async Task<GuestOrderSubmission> SubmitWithNewContextAsync(

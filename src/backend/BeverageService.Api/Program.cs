@@ -41,6 +41,12 @@ builder.Services.AddOptions<GuestTokenOptions>()
         options => options.SessionTokenHours > 0,
         "Guest:SessionTokenHours must be greater than zero.")
     .ValidateOnStart();
+builder.Services.AddOptions<RowLockOptions>()
+    .BindConfiguration(RowLockOptions.SectionName)
+    .Validate(
+        options => options.LockTimeoutMilliseconds > 0,
+        "Database:RowLocks:LockTimeoutMilliseconds must be greater than zero.")
+    .ValidateOnStart();
 
 builder.Services.AddSingleton<
     IValidateOptions<EmployeeTokenOptions>,
@@ -70,6 +76,7 @@ builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton<GuestTokenService>();
 builder.Services.AddSingleton<EmployeeTokenService>();
 builder.Services.AddScoped<AuditTrailWriter>();
+builder.Services.AddScoped<RowLocks>();
 builder.Services.AddScoped<GuestOrderingService>();
 builder.Services.AddScoped<EmployeeAuthenticationService>();
 builder.Services.AddScoped<WaiterWorkflowService>();

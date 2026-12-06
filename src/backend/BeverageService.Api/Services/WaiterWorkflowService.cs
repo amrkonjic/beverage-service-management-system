@@ -3,12 +3,14 @@ using BeverageService.Domain;
 using BeverageService.Infrastructure.Auditing;
 using BeverageService.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace BeverageService.Api.Services;
 
 public sealed class WaiterWorkflowService(
     BsmsDbContext dbContext,
-    AuditTrailWriter auditTrailWriter)
+    AuditTrailWriter auditTrailWriter,
+    RowLocks rowLocks)
 {
     public const string AuthorizationPolicy = "Waiter";
 
@@ -124,46 +126,82 @@ public sealed class WaiterWorkflowService(
         Guid waiterId,
         CancellationToken cancellationToken)
     {
-        var order = await dbContext.Orders
-            .SingleOrDefaultAsync(candidate => candidate.Id == orderId, cancellationToken);
-        if (order is null)
-        {
-            throw WaiterRequestException.NotFound("The order does not exist.");
-        }
-
-        var tableId = await GetTableIdAsync(order.TableSessionId, cancellationToken);
-        var assignedWaiterId = await dbContext.Tables
-            .Where(table => table.Id == tableId)
-            .Select(table => table.AssignedWaiterId)
-            .SingleAsync(cancellationToken);
-        if (assignedWaiterId != waiterId)
-        {
-            throw WaiterRequestException.Forbidden(
-                "This table is not assigned to the current waiter.");
-        }
-
+        await using var transaction = await rowLocks.BeginTransactionAsync(cancellationToken);
         try
         {
-            order.Claim(waiterId);
-        }
-        catch (InvalidOperationException exception)
-        {
-            throw WaiterRequestException.Conflict(exception.Message);
-        }
+            var tableIdForLock = await (
+                from candidate in dbContext.Orders.AsNoTracking()
+                join session in dbContext.TableSessions.AsNoTracking()
+                    on candidate.TableSessionId equals session.Id
+                where candidate.Id == orderId
+                select (Guid?)session.TableId)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (tableIdForLock is null)
+            {
+                throw WaiterRequestException.NotFound("The order does not exist.");
+            }
 
-        auditTrailWriter.Add(
-            waiterId,
-            nameof(Order),
-            order.Id,
-            tableId,
-            AuditActions.OrderTaken);
-        await SaveOrderChangeAsync(cancellationToken);
-        return new WaiterOrderActionResponse(
-            order.Id,
-            nameof(OrderStatus.InProgress),
-            order.ClaimedByWaiterId,
-            order.ClaimedAt,
-            Outcome: null);
+            await rowLocks.LockTableForShareAsync(tableIdForLock.Value, cancellationToken);
+            dbContext.ChangeTracker.Clear();
+
+            var order = await dbContext.Orders
+                .SingleOrDefaultAsync(candidate => candidate.Id == orderId, cancellationToken);
+            if (order is null)
+            {
+                throw WaiterRequestException.NotFound("The order does not exist.");
+            }
+
+            var tableId = await GetTableIdAsync(order.TableSessionId, cancellationToken);
+            var table = await dbContext.Tables
+                .SingleOrDefaultAsync(candidate => candidate.Id == tableId, cancellationToken);
+            if (table is null)
+            {
+                throw WaiterRequestException.NotFound("The table for this order does not exist.");
+            }
+
+            if (table.AssignedWaiterId != waiterId)
+            {
+                throw WaiterRequestException.Forbidden(
+                    "This table is not assigned to the current waiter.");
+            }
+
+            try
+            {
+                order.Claim(waiterId);
+            }
+            catch (InvalidOperationException exception)
+            {
+                throw WaiterRequestException.Conflict(exception.Message);
+            }
+
+            auditTrailWriter.Add(
+                waiterId,
+                nameof(Order),
+                order.Id,
+                tableId,
+                AuditActions.OrderTaken);
+            try
+            {
+                await dbContext.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw WaiterRequestException.Conflict(RefreshOrderMessage);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return new WaiterOrderActionResponse(
+                order.Id,
+                nameof(OrderStatus.InProgress),
+                order.ClaimedByWaiterId,
+                order.ClaimedAt,
+                Outcome: null);
+        }
+        catch (PostgresException exception) when (RowLocks.IsLockTimeout(exception))
+        {
+            throw WaiterRequestException.Conflict(
+                "The table is being changed by another request. Refresh the order list and try again.");
+        }
     }
 
     public async Task<WaiterOrderActionResponse> DeliverOrderAsync(

@@ -487,7 +487,8 @@ public sealed class GuestOrderApiTests(PostgreSqlFixture fixture)
                 tokenService,
                 new AuditTrailWriter(dbContext, clock),
                 clock,
-                NullLogger<GuestOrderingService>.Instance);
+                NullLogger<GuestOrderingService>.Instance,
+                new RowLocks(dbContext, Options.Create(new RowLockOptions())));
             var access = new GuestTokenAccess(
                 table.Id,
                 SessionId: null,

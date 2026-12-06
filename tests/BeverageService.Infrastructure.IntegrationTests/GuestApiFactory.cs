@@ -19,13 +19,15 @@ public sealed class GuestApiFactory : WebApplicationFactory<Program>
         string? signingKey = null,
         DateTimeOffset? initialTime = null,
         string? employeeSigningKey = null,
-        int employeeTokenHours = 12)
+        int employeeTokenHours = 12,
+        int lockTimeoutMilliseconds = 5_000)
     {
         _connectionString = connectionString;
         SigningKey = signingKey ?? Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         EmployeeSigningKey = employeeSigningKey
             ?? Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         EmployeeTokenHours = employeeTokenHours;
+        LockTimeoutMilliseconds = lockTimeoutMilliseconds;
         Clock = new FakeTimeProvider(initialTime ?? DateTimeOffset.UtcNow);
     }
 
@@ -34,6 +36,8 @@ public sealed class GuestApiFactory : WebApplicationFactory<Program>
     public string EmployeeSigningKey { get; }
 
     public int EmployeeTokenHours { get; }
+
+    public int LockTimeoutMilliseconds { get; }
 
     public FakeTimeProvider Clock { get; }
 
@@ -50,7 +54,9 @@ public sealed class GuestApiFactory : WebApplicationFactory<Program>
                 ["Guest:SessionTokenHours"] = "12",
                 ["Employee:SigningKey"] = EmployeeSigningKey,
                 ["Employee:TokenHours"] = EmployeeTokenHours.ToString(
-                    System.Globalization.CultureInfo.InvariantCulture)
+                    System.Globalization.CultureInfo.InvariantCulture),
+                ["Database:RowLocks:LockTimeoutMilliseconds"] =
+                    LockTimeoutMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture)
             });
         });
 

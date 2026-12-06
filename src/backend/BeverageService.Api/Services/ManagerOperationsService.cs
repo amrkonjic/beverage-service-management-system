@@ -10,7 +10,8 @@ namespace BeverageService.Api.Services;
 public sealed class ManagerOperationsService(
     BsmsDbContext dbContext,
     AuditTrailWriter auditTrailWriter,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    RowLocks rowLocks)
 {
     private const string RefreshScheduleMessage =
         "The schedule changed while you were acting. Refresh the view and try again.";
@@ -45,6 +46,13 @@ public sealed class ManagerOperationsService(
                 });
         }
 
+        var tableIds = request.TableIds.ToArray();
+        await using var transaction = await rowLocks.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            await rowLocks.LockTablesForUpdateAsync(tableIds, cancellationToken);
+            dbContext.ChangeTracker.Clear();
+
         var waiterRoles = await (
             from employee in dbContext.Users.AsNoTracking()
             join userRole in dbContext.UserRoles.AsNoTracking()
@@ -70,7 +78,6 @@ public sealed class ManagerOperationsService(
         }
 
         var waiterDisplayName = waiterRoles[0].DisplayName;
-        var tableIds = request.TableIds.ToArray();
         var tables = await dbContext.Tables
             .Where(table => tableIds.Contains(table.Id))
             .ToArrayAsync(cancellationToken);
@@ -171,8 +178,6 @@ public sealed class ManagerOperationsService(
 
         var transferredCounts = tables.ToDictionary(table => table.Id, _ => 0);
 
-        try
-        {
             foreach (var table in tables)
             {
                 var previousWaiterId = table.AssignedWaiterId;
@@ -241,6 +246,17 @@ public sealed class ManagerOperationsService(
             }
 
             await dbContext.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return tables
+                .OrderBy(table => table.Number)
+                .Select(table => new ManagerTableAssignmentResponse(
+                    table.Id,
+                    table.Number,
+                    request.WaiterId,
+                    waiterDisplayName,
+                    transferredCounts[table.Id]))
+                .ToArray();
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -253,16 +269,11 @@ public sealed class ManagerOperationsService(
         {
             throw WorkflowRequestException.Conflict(RefreshScheduleMessage);
         }
-
-        return tables
-            .OrderBy(table => table.Number)
-            .Select(table => new ManagerTableAssignmentResponse(
-                table.Id,
-                table.Number,
-                request.WaiterId,
-                waiterDisplayName,
-                transferredCounts[table.Id]))
-            .ToArray();
+        catch (PostgresException exception) when (RowLocks.IsLockTimeout(exception))
+        {
+            throw WorkflowRequestException.Conflict(
+                "The schedule is being changed by another request. Refresh the schedule and try again.");
+        }
     }
 
     public async Task<ManagerScheduleLockResponse> LockScheduleAsync(

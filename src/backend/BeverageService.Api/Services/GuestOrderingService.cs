@@ -12,7 +12,8 @@ public sealed class GuestOrderingService(
     GuestTokenService tokenService,
     AuditTrailWriter auditTrailWriter,
     TimeProvider timeProvider,
-    ILogger<GuestOrderingService> logger)
+    ILogger<GuestOrderingService> logger,
+    RowLocks rowLocks)
 {
     private const int MaximumQuantityPerDrink = 20;
 
@@ -66,101 +67,150 @@ public sealed class GuestOrderingService(
         IReadOnlyCollection<GuestOrderItemRequest?>? requestedItems,
         CancellationToken cancellationToken)
     {
-        var session = await ValidateAccessAndFindActiveSessionAsync(access, cancellationToken);
-
-        if (!Guid.TryParse(idempotencyKey, out var parsedIdempotencyKey))
-        {
-            throw GuestRequestException.BadRequest(
-                "The Idempotency-Key header must contain a UUID.");
-        }
-
-        idempotencyKey = parsedIdempotencyKey.ToString("D");
-        var previousOrder = await FindOrderByIdempotencyKeyAsync(
-            idempotencyKey,
-            cancellationToken);
-        if (previousOrder is not null)
-        {
-            return await ReturnPreviousOrderAsync(previousOrder, access.TableId, cancellationToken);
-        }
-
-        var orderItems = await CreateOrderItemsAsync(requestedItems, cancellationToken);
-        var createdSession = session is null;
-        session ??= TableSession.Open(access.TableId, timeProvider.GetUtcNow());
-
-        var order = Order.Create(session.Id, idempotencyKey, orderItems);
-        if (createdSession)
-        {
-            dbContext.TableSessions.Add(session);
-        }
-
-        dbContext.Orders.Add(order);
-        AddOrderAuditEntries(order, session, createdSession);
-
+        await using var transaction = await rowLocks.BeginTransactionAsync(cancellationToken);
         try
         {
-            await dbContext.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException exception)
-            when (HasUniqueViolation(exception, DatabaseIndexNames.OrderIdempotencyKey))
-        {
-            dbContext.ChangeTracker.Clear();
-            logger.LogInformation(
-                "A concurrent order already used idempotency key {IdempotencyKey}. Returning the existing order.",
-                idempotencyKey);
-            return await ReturnConcurrentOrderAsync(
-                idempotencyKey,
-                access.TableId,
-                cancellationToken);
-        }
-        catch (DbUpdateException exception)
-            when (createdSession
-                && HasUniqueViolation(exception, DatabaseIndexNames.ActiveTableSessionTableId))
-        {
-            logger.LogInformation(
-                "Another request opened a session for table {TableId}. Retrying the order in that session.",
-                access.TableId);
-            dbContext.ChangeTracker.Clear();
-            session = await dbContext.TableSessions.SingleOrDefaultAsync(
-                candidate => candidate.TableId == access.TableId
-                    && candidate.Status == TableSessionStatus.Active,
-                cancellationToken);
-            if (session is null)
+            var session = await ValidateAccessAndFindActiveSessionAsync(access, cancellationToken);
+
+            if (!Guid.TryParse(idempotencyKey, out var parsedIdempotencyKey))
             {
-                throw GuestRequestException.Conflict(
-                    "The order could not be saved because the table changed concurrently. Please try again.");
+                throw GuestRequestException.BadRequest(
+                    "The Idempotency-Key header must contain a UUID.");
             }
 
-            // The first Order was detached by ChangeTracker.Clear(); retry with a new entity instance.
-            order = Order.Create(session.Id, idempotencyKey, orderItems);
+            idempotencyKey = parsedIdempotencyKey.ToString("D");
+            var previousOrder = await FindOrderByIdempotencyKeyAsync(
+                idempotencyKey,
+                cancellationToken);
+            if (previousOrder is not null)
+            {
+                var previousSubmission = await ReturnPreviousOrderAsync(
+                    previousOrder,
+                    access.TableId,
+                    cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return previousSubmission;
+            }
+
+            var orderItems = await CreateOrderItemsAsync(requestedItems, cancellationToken);
+            var createdSession = session is null;
+            session ??= TableSession.Open(access.TableId, timeProvider.GetUtcNow());
+
+            var order = Order.Create(session.Id, idempotencyKey, orderItems);
+            if (createdSession)
+            {
+                dbContext.TableSessions.Add(session);
+            }
+
             dbContext.Orders.Add(order);
-            AddOrderAuditEntries(order, session, createdSession: false);
+            AddOrderAuditEntries(order, session, createdSession);
+
             try
             {
                 await dbContext.SaveChangesAsync(cancellationToken);
             }
-            catch (DbUpdateException retryException)
+            catch (DbUpdateException exception)
+                when (HasUniqueViolation(exception, DatabaseIndexNames.OrderIdempotencyKey))
             {
+                await transaction.RollbackAsync(cancellationToken);
                 dbContext.ChangeTracker.Clear();
-                if (HasUniqueViolation(retryException, DatabaseIndexNames.OrderIdempotencyKey))
-                {
-                    logger.LogInformation(
-                        "A concurrent order used idempotency key {IdempotencyKey} during the session retry. Returning the existing order.",
-                        idempotencyKey);
-                    return await ReturnConcurrentOrderAsync(
-                        idempotencyKey,
-                        access.TableId,
-                        cancellationToken);
-                }
-
                 logger.LogInformation(
-                    retryException,
-                    "The order retry for table {TableId} failed because of a concurrent database change.",
-                    access.TableId);
-                throw GuestRequestException.Conflict(
-                    "The order could not be saved because the table changed concurrently. Please try again.");
+                    "A concurrent order already used idempotency key {IdempotencyKey}. Returning the existing order.",
+                    idempotencyKey);
+                return await ReturnConcurrentOrderAsync(
+                    idempotencyKey,
+                    access.TableId,
+                    cancellationToken);
             }
+            catch (DbUpdateException exception)
+                when (createdSession
+                    && HasUniqueViolation(exception, DatabaseIndexNames.ActiveTableSessionTableId))
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                logger.LogInformation(
+                    "Another request opened a session for table {TableId}. Retrying the order in that session.",
+                    access.TableId);
+                dbContext.ChangeTracker.Clear();
+                return await RetryOrderInActiveSessionAsync(
+                    access,
+                    idempotencyKey,
+                    orderItems,
+                    cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return CreateOrderResponse(order, session);
+        }
+        catch (PostgresException exception) when (RowLocks.IsLockTimeout(exception))
+        {
+            throw GuestRequestException.Conflict(
+                "The table session is being changed by another request. Please try again.");
+        }
+    }
+
+    private async Task<GuestOrderSubmission> RetryOrderInActiveSessionAsync(
+        GuestTokenAccess access,
+        string idempotencyKey,
+        IReadOnlyCollection<OrderItem> orderItems,
+        CancellationToken cancellationToken)
+    {
+        await using var retryTransaction = await rowLocks.BeginTransactionAsync(cancellationToken);
+        var activeSessionId = await dbContext.TableSessions
+            .AsNoTracking()
+            .Where(session => session.TableId == access.TableId
+                && session.Status == TableSessionStatus.Active)
+            .Select(session => (Guid?)session.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (activeSessionId is null)
+        {
+            throw GuestRequestException.Conflict(
+                "The order could not be saved because the table changed concurrently. Please try again.");
         }
 
+        await rowLocks.LockSessionForShareAsync(activeSessionId.Value, cancellationToken);
+        dbContext.ChangeTracker.Clear();
+        var session = await dbContext.TableSessions.SingleOrDefaultAsync(
+            candidate => candidate.Id == activeSessionId.Value
+                && candidate.TableId == access.TableId
+                && candidate.Status == TableSessionStatus.Active,
+            cancellationToken);
+        if (session is null)
+        {
+            throw GuestRequestException.Unauthorized(
+                "This guest session is no longer active. Please scan the QR code again.");
+        }
+
+        var order = Order.Create(session.Id, idempotencyKey, orderItems);
+        dbContext.Orders.Add(order);
+        AddOrderAuditEntries(order, session, createdSession: false);
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException retryException)
+        {
+            await retryTransaction.RollbackAsync(cancellationToken);
+            dbContext.ChangeTracker.Clear();
+            if (HasUniqueViolation(retryException, DatabaseIndexNames.OrderIdempotencyKey))
+            {
+                logger.LogInformation(
+                    "A concurrent order used idempotency key {IdempotencyKey} during the session retry. Returning the existing order.",
+                    idempotencyKey);
+                return await ReturnConcurrentOrderAsync(
+                    idempotencyKey,
+                    access.TableId,
+                    cancellationToken);
+            }
+
+            logger.LogInformation(
+                retryException,
+                "The order retry for table {TableId} failed because of a concurrent database change.",
+                access.TableId);
+            throw GuestRequestException.Conflict(
+                "The order could not be saved because the table changed concurrently. Please try again.");
+        }
+
+        await retryTransaction.CommitAsync(cancellationToken);
         return CreateOrderResponse(order, session);
     }
 
@@ -272,6 +322,10 @@ public sealed class GuestOrderingService(
     {
         if (access.SessionId.HasValue)
         {
+            await rowLocks.LockSessionForShareAsync(
+                access.SessionId.Value,
+                cancellationToken);
+            dbContext.ChangeTracker.Clear();
             var session = await dbContext.TableSessions.SingleOrDefaultAsync(
                 candidate => candidate.Id == access.SessionId.Value
                     && candidate.TableId == access.TableId,
@@ -286,6 +340,39 @@ public sealed class GuestOrderingService(
             return session;
         }
 
+        await EnsurePreOrderTokenIsCurrentAsync(access, cancellationToken);
+        var activeSessionId = await dbContext.TableSessions
+            .AsNoTracking()
+            .Where(session => session.TableId == access.TableId
+                && session.Status == TableSessionStatus.Active)
+            .Select(session => (Guid?)session.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (activeSessionId is null)
+        {
+            return null;
+        }
+
+        await rowLocks.LockSessionForShareAsync(activeSessionId.Value, cancellationToken);
+        dbContext.ChangeTracker.Clear();
+        await EnsurePreOrderTokenIsCurrentAsync(access, cancellationToken);
+        var activeSession = await dbContext.TableSessions.SingleOrDefaultAsync(
+            session => session.Id == activeSessionId.Value
+                && session.TableId == access.TableId
+                && session.Status == TableSessionStatus.Active,
+            cancellationToken);
+        if (activeSession is null)
+        {
+            throw GuestRequestException.Unauthorized(
+                "This guest session is no longer active. Please scan the QR code again.");
+        }
+
+        return activeSession;
+    }
+
+    private async Task EnsurePreOrderTokenIsCurrentAsync(
+        GuestTokenAccess access,
+        CancellationToken cancellationToken)
+    {
         var latestClosedAt = await dbContext.TableSessions
             .Where(session => session.TableId == access.TableId
                 && session.Status == TableSessionStatus.Closed)
@@ -296,11 +383,6 @@ public sealed class GuestOrderingService(
             throw GuestRequestException.Unauthorized(
                 "This QR token predates the previous session closure. Please scan the QR code again.");
         }
-
-        return await dbContext.TableSessions.SingleOrDefaultAsync(
-            session => session.TableId == access.TableId
-                && session.Status == TableSessionStatus.Active,
-            cancellationToken);
     }
 
     private async Task<GuestOrderSubmission> ReturnPreviousOrderAsync(
