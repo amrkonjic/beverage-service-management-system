@@ -3,6 +3,9 @@
 @managerToken = paste-manager-accessToken-from-login-response
 @waiterOrderId = replace-with-order-id-from-waiter-orders
 @interventionOrderId = replace-with-order-id-marked-with-an-intervention
+@waiterId = replace-with-waiter-id-from-manager-waiters
+@tableId = replace-with-table-id-from-manager-tables
+@secondTableId = replace-with-another-table-id
 @waiterOrderOutcome = issue
 @sessionId = replace-with-session-id-from-waiter-tables
 @tableCode = replace-with-a-table-PublicCode
@@ -47,6 +50,39 @@ Content-Type: application/json
 {
   "note": "The issue was reviewed and resolved."
 }
+
+### List active waiters and their assigned tables
+GET {{baseUrl}}/api/manager/waiters
+Authorization: Bearer {{managerToken}}
+Accept: application/json
+
+### Review the schedule and active table sessions
+GET {{baseUrl}}/api/manager/tables
+Authorization: Bearer {{managerToken}}
+Accept: application/json
+
+### Assign or reassign tables to a waiter
+POST {{baseUrl}}/api/manager/table-assignments
+Authorization: Bearer {{managerToken}}
+Content-Type: application/json
+
+{
+  "waiterId": "{{waiterId}}",
+  "tableIds": ["{{tableId}}", "{{secondTableId}}"]
+}
+
+### Lock the schedule; run before assigning every table to see the conflict
+POST {{baseUrl}}/api/manager/schedule/lock
+Authorization: Bearer {{managerToken}}
+
+### Lock the schedule after every table has an assigned waiter
+POST {{baseUrl}}/api/manager/schedule/lock
+Authorization: Bearer {{managerToken}}
+
+### Review orders visible to the manager, including closed-session history
+GET {{baseUrl}}/api/manager/orders
+Authorization: Bearer {{managerToken}}
+Accept: application/json
 
 ### Close a table session as its assigned waiter or a manager
 POST {{baseUrl}}/api/sessions/{{sessionId}}/close

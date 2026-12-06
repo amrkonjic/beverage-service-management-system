@@ -154,6 +154,38 @@ namespace BeverageService.Infrastructure.Persistence.Migrations
                     b.ToTable("Tables", (string)null);
                 });
 
+            modelBuilder.Entity("BeverageService.Domain.TableAssignment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("AssignedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("EndedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("TableId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("WaiterId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TableId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TableAssignments_Active_TableId")
+                        .HasFilter("\"EndedAt\" IS NULL");
+
+                    b.HasIndex("WaiterId");
+
+                    b.ToTable("TableAssignments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_TableAssignments_EndAfterStart", "\"EndedAt\" IS NULL OR \"EndedAt\" >= \"AssignedAt\"");
+                        });
+                });
+
             modelBuilder.Entity("BeverageService.Domain.TableSession", b =>
                 {
                     b.Property<Guid>("Id")
@@ -476,6 +508,15 @@ namespace BeverageService.Infrastructure.Persistence.Migrations
                         });
 
                     b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("BeverageService.Domain.TableAssignment", b =>
+                {
+                    b.HasOne("BeverageService.Domain.Table", null)
+                        .WithMany()
+                        .HasForeignKey("TableId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("BeverageService.Domain.TableSession", b =>

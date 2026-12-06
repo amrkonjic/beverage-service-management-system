@@ -74,6 +74,7 @@ builder.Services.AddScoped<GuestOrderingService>();
 builder.Services.AddScoped<EmployeeAuthenticationService>();
 builder.Services.AddScoped<WaiterWorkflowService>();
 builder.Services.AddScoped<ManagerInterventionService>();
+builder.Services.AddScoped<ManagerOperationsService>();
 builder.Services.AddScoped<SessionWorkflowService>();
 builder.Services
     .AddAuthentication(options =>

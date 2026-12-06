@@ -120,8 +120,10 @@ public sealed class PersistenceTests
         await dbContext.Database.MigrateAsync("20261202162225_InitialCreate");
 
         var existingTableId = Guid.NewGuid();
+        var existingWaiterId = Guid.NewGuid();
+        var existingTableNumber = NextTableNumber();
         await dbContext.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO \"Tables\" (\"Id\", \"Number\", \"AssignedWaiterId\") VALUES ({existingTableId}, {NextTableNumber()}, NULL)");
+            $"INSERT INTO \"Tables\" (\"Id\", \"Number\", \"AssignedWaiterId\") VALUES ({existingTableId}, {existingTableNumber}, {existingWaiterId})");
 
         await dbContext.Database.MigrateAsync();
 
@@ -129,6 +131,10 @@ public sealed class PersistenceTests
             .SqlQuery<Guid>($"SELECT \"PublicCode\" AS \"Value\" FROM \"Tables\" WHERE \"Id\" = {existingTableId}")
             .SingleAsync();
         Assert.NotEqual(Guid.Empty, publicCode);
+        var migratedWaiterId = await dbContext.Database
+            .SqlQuery<Guid>($"SELECT \"WaiterId\" AS \"Value\" FROM \"TableAssignments\" WHERE \"TableId\" = {existingTableId} AND \"EndedAt\" IS NULL")
+            .SingleAsync();
+        Assert.Equal(existingWaiterId, migratedWaiterId);
     }
 
     [Fact]
@@ -239,6 +245,63 @@ public sealed class PersistenceTests
             TableSessionStatus.Active,
             (await verificationContext.TableSessions
                 .SingleAsync(item => item.Id == reopenedSession.Id)).Status);
+    }
+
+    [Fact]
+    public async Task TableAssignmentHistoryAllowsOnlyOneActiveAssignmentPerTable()
+    {
+        var table = Table.Create(NextTableNumber());
+        var firstWaiterId = Guid.NewGuid();
+        var firstAssignedAt = DateTimeOffset.UtcNow;
+        var firstAssignment = TableAssignment.Start(
+            table.Id,
+            firstWaiterId,
+            firstAssignedAt);
+
+        await using (var dbContext = _fixture.CreateDbContext())
+        {
+            dbContext.AddRange(table, firstAssignment);
+            await dbContext.SaveChangesAsync();
+        }
+
+        var duplicateAssignment = TableAssignment.Start(
+            table.Id,
+            Guid.NewGuid(),
+            firstAssignedAt.AddMinutes(1));
+        await using (var dbContext = _fixture.CreateDbContext())
+        {
+            dbContext.TableAssignments.Add(duplicateAssignment);
+            var exception = await Assert.ThrowsAsync<DbUpdateException>(
+                () => dbContext.SaveChangesAsync());
+
+            AssertUniqueViolation(
+                exception,
+                DatabaseIndexNames.ActiveTableAssignmentTableId);
+        }
+
+        var secondWaiterId = Guid.NewGuid();
+        await using (var dbContext = _fixture.CreateDbContext())
+        {
+            var savedAssignment = await dbContext.TableAssignments
+                .SingleAsync(assignment => assignment.Id == firstAssignment.Id);
+            savedAssignment.End(firstAssignedAt.AddMinutes(1));
+            dbContext.TableAssignments.Add(TableAssignment.Start(
+                table.Id,
+                secondWaiterId,
+                firstAssignedAt.AddMinutes(1)));
+            await dbContext.SaveChangesAsync();
+        }
+
+        await using var verifyContext = _fixture.CreateDbContext();
+        var assignments = await verifyContext.TableAssignments
+            .Where(assignment => assignment.TableId == table.Id)
+            .OrderBy(assignment => assignment.AssignedAt)
+            .ToArrayAsync();
+        Assert.Equal(2, assignments.Length);
+        Assert.Equal(firstWaiterId, assignments[0].WaiterId);
+        Assert.NotNull(assignments[0].EndedAt);
+        Assert.Equal(secondWaiterId, assignments[1].WaiterId);
+        Assert.Null(assignments[1].EndedAt);
     }
 
     [Fact]

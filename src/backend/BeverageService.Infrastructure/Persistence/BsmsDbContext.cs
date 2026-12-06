@@ -22,6 +22,8 @@ public sealed class BsmsDbContext : IdentityDbContext<Employee, IdentityRole<Gui
 
     public DbSet<Table> Tables => Set<Table>();
 
+    public DbSet<TableAssignment> TableAssignments => Set<TableAssignment>();
+
     public DbSet<ScheduleLock> ScheduleLocks => Set<ScheduleLock>();
 
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();

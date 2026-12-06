@@ -83,6 +83,7 @@ public static class DevelopmentDataSeeder
             .OrderBy(table => table.Number)
             .ToArrayAsync(cancellationToken);
         var changed = false;
+        var assignedAt = DateTimeOffset.UtcNow;
         for (var index = 0; index < tables.Length; index++)
         {
             var table = tables[index];
@@ -98,6 +99,10 @@ public static class DevelopmentDataSeeder
                 _ => 2
             };
             table.AssignTo(waiters[waiterIndex]!.Id);
+            dbContext.TableAssignments.Add(TableAssignment.Start(
+                table.Id,
+                waiters[waiterIndex]!.Id,
+                assignedAt));
             changed = true;
         }
 
