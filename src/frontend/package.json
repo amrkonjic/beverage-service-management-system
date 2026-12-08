@@ -1,0 +1,62 @@
+{
+  "name": "bsms-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0 <25"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "biome lint src vite.config.ts vitest.config.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@microsoft/signalr": "11.0.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@tanstack/react-query": "5.108.3",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
+    "react-router": "8.5.2",
+    "react-router-dom": "^7.18.7",
+    "tailwindcss": "4.3.5"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.8",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "jsdom": "31.0.1",
+    "typescript": "6.0.3",
+    "vite": "8.3.8",
+    "vitest": "5.1.1"
+  },
+  "overrides": {
+    "@babel/code-frame": "7.29.7",
+    "@babel/helper-validator-identifier": "7.29.7",
+    "@babel/runtime": "7.29.15",
+    "@types/estree": "1.0.10",
+    "baseline-browser-mapping": "2.11.39",
+    "browserslist": {
+      "caniuse-lite": "1.0.30001827",
+      "electron-to-chromium": "1.5.492",
+      "node-releases": "2.0.65"
+    },
+    "enhanced-resolve": "5.27.0",
+    "jsdom": {
+      "lru-cache": "11.5.3"
+    },
+    "postcss": "8.5.33",
+    "source-map-js": "1.2.4",
+    "tapable": "2.3.4",
+    "tinyexec": "1.3.1",
+    "tldts": "7.5.5",
+    "tldts-core": "7.5.5",
+    "undici": "8.13.1"
+  }
+}

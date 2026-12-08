@@ -10,7 +10,7 @@ zahtijevaju dodatnu intervenciju.
 - C# i ASP.NET Core Web API na .NET 10
 - Entity Framework Core i PostgreSQL
 - xUnit za jedinične i integracijske testove
-- React, TypeScript i SignalR planirani su za buduće iteracije
+- React, TypeScript, Tailwind CSS i SignalR klijent za frontend
 
 ## Struktura projekta
 
@@ -80,3 +80,36 @@ Zamijeni `@tableCode` s `PublicCode`-om iz razvojnih logova, pošalji access
 zahtjev, zatim kopiraj `accessToken` u `@accessToken`. Za sljedeću narudžbu
 kopiraj `sessionToken` iz prvog odgovora u `@sessionToken`; pri ponavljanju
 zahtjeva zadrži isti `Idempotency-Key`.
+
+## Pokretanje frontenda
+
+Frontend koristi Node.js 24 LTS (najmanje `24.15.0`; točna verzija razvojnog
+okruženja navedena je u `src/frontend/.nvmrc`). Backend treba biti pokrenut na
+`http://localhost:5088`, adresi iz `launchSettings.json`. U novom PowerShell
+prozoru iz korijena repozitorija pokreni:
+
+```powershell
+Set-Location src\frontend
+npm ci
+npm run dev
+```
+
+Po želji se ciljna adresa API-ja može promijeniti prije pokretanja Vitea:
+
+```powershell
+$env:BSMS_API_URL = "http://localhost:5088"
+npm run dev
+```
+
+Provjere frontenda pokreću se iz `src/frontend` naredbama `npm run lint`,
+`npm run build` i `npm run test`.
+
+Prijavi se razvojnim računom `waiter1@bsms.local` ili `manager@bsms.local`.
+Lozinka je vrijednost `Seed:DefaultPassword` postavljena kroz `dotnet user-secrets`;
+razvojni računi nastaju samo ako je ta vrijednost konfigurirana.
+U ovoj iteraciji prikazuje se samo kostur aplikacije i prijava.
+
+Za isprobavanje na mobitelu i računalu u istoj mreži pokreni frontend s
+`npm run dev -- --host 0.0.0.0`, zatim na mobitelu otvori
+`http://<IP-adresa-računala>:5173`. Vite prosljeđuje `/api` i `/hubs` backendu,
+pa mobitel ne mora izravno pristupati API portu.
