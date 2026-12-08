@@ -1,4 +1,4 @@
-import { Outlet } from "react-router";
+import { Outlet } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { useStaffRealtime } from "../realtime/useStaffRealtime";
 import { ConnectionIndicator } from "./ConnectionIndicator";

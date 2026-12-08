@@ -1,4 +1,4 @@
-import { Navigate, Outlet } from "react-router";
+import { Navigate, Outlet } from "react-router-dom";
 import { getHomePath } from "../auth/LoginPage";
 import { useAuth } from "../auth/useAuth";
 

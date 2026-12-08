@@ -75,6 +75,9 @@ export function createApiClient({ getAccessToken, onUnauthorized }: ApiClientOpt
 
   return {
     request,
+    get<T>(path: string) {
+      return request<T>(path);
+    },
     post<T>(path: string, body: unknown, authenticated = true) {
       return request<T>(path, {
         method: "POST",

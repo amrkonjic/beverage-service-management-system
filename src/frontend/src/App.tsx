@@ -6,6 +6,9 @@ import { WaiterLayout } from "./layouts/WaiterLayout";
 import { PlaceholderPage } from "./pages/PlaceholderPage";
 import GuestPage from './features/guest/GuestPage';
 import { RequireRole } from "./routing/RequireRole";
+import { HistoryPage } from "./features/waiter/HistoryPage";
+import { OrdersPage } from "./features/waiter/OrdersPage";
+import { TablesPage } from "./features/waiter/TablesPage";
 
 function HomeRedirect() {
   const { auth } = useAuth();
@@ -20,9 +23,9 @@ export function App() {
       <Route element={<GuestPage />} path="/t/:tableCode" />
       <Route element={<RequireRole requiredRole="Waiter" />}>
         <Route element={<WaiterLayout />} path="/waiter">
-          <Route element={<PlaceholderPage />} index />
-          <Route element={<PlaceholderPage />} path="tables" />
-          <Route element={<PlaceholderPage />} path="history" />
+          <Route element={<OrdersPage />} index />
+          <Route element={<TablesPage />} path="tables" />
+          <Route element={<HistoryPage />} path="history" />
           <Route element={<PlaceholderPage />} path="*" />
         </Route>
       </Route>
