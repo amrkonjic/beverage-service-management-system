@@ -9,6 +9,8 @@ import { RequireRole } from "./routing/RequireRole";
 import { HistoryPage } from "./features/waiter/HistoryPage";
 import { OrdersPage } from "./features/waiter/OrdersPage";
 import { TablesPage } from "./features/waiter/TablesPage";
+import { InterventionsPage } from "./features/manager/InterventionsPage";
+import { ManagerTablesPage } from "./features/manager/ManagerTablesPage";
 
 function HomeRedirect() {
   const { auth } = useAuth();
@@ -31,7 +33,8 @@ export function App() {
       </Route>
       <Route element={<RequireRole requiredRole="Manager" />}>
         <Route element={<ManagerLayout />} path="/manager">
-          <Route element={<PlaceholderPage />} index />
+          <Route element={<ManagerTablesPage />} index />
+          <Route element={<InterventionsPage />} path="interventions" />
           <Route element={<PlaceholderPage />} path="*" />
         </Route>
       </Route>
